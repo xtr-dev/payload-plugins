@@ -45,6 +45,8 @@ a:hover { text-decoration-color: var(--yellow); }
 .plugbar span { margin-right: auto; }
 .plugbar a { color: var(--muted); }
 .plugbar a:hover { color: var(--c); text-decoration-color: var(--c); }
+.plugbar .gh { display: block; }
+.plugbar { align-items: center; }
 
 h1, h2, h3, h4 { font-family: var(--font-head); font-weight: 600; color: var(--white); letter-spacing: -0.02em; line-height: 1.2; position: relative; scroll-margin-top: 64px; }
 h1 { font-size: clamp(32px, 4vw, 46px); letter-spacing: -0.03em; margin: 12px 0 20px; }
