@@ -18,6 +18,8 @@ body { font-family: var(--font-body); font-size: 16.5px; line-height: 1.65; -web
 a { color: var(--white); text-decoration-color: #555; text-underline-offset: 3px; }
 a:hover { text-decoration-color: var(--yellow); }
 ::selection { background: var(--yellow); color: var(--black); }
+.icon { flex: none; color: var(--c, var(--white)); }
+.icon.big { display: block; margin-bottom: 14px; }
 .px { display: inline-block; width: 10px; height: 10px; background: var(--c, var(--white)); flex: none; }
 
 .top { position: sticky; top: 0; z-index: 5; display: flex; justify-content: space-between; align-items: center; gap: 16px;
@@ -66,8 +68,8 @@ img { max-width: 100%; }
 hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0; }
 
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 0; margin-top: 36px; border-top: 1px solid var(--line); }
-.card { align-content: start; display: grid; grid-template-columns: 14px 1fr auto; column-gap: 14px; row-gap: 4px; align-items: center; padding: 22px 18px 24px 0; border-bottom: 1px solid var(--line); text-decoration: none; }
-.card .px { width: 14px; height: 14px; align-self: center; }
+.card { align-content: start; display: grid; grid-template-columns: 22px 1fr auto; column-gap: 14px; row-gap: 4px; align-items: center; padding: 22px 18px 24px 0; border-bottom: 1px solid var(--line); text-decoration: none; }
+.card .icon { align-self: center; }
 .card .name { font-family: var(--font-head); font-weight: 600; font-size: 24px; color: var(--white); letter-spacing: -0.02em; }
 .card:hover .name { color: var(--c); }
 .card .ver, .card .pkg { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }

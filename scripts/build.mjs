@@ -73,7 +73,16 @@ function render(md, ctx) {
   return { html: marked.parse(md), title, toc }
 }
 
-function layout({ title, description, depth, nav, body }) {
+/** The plugin's solid icon as inline SVG; it takes its colour from CSS `color`. */
+const icon = (plugin, size, cls = 'icon') =>
+  `<svg class="${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true">${plugin.icon.map((d) => `<path d="${d}"/>`).join('')}</svg>`
+
+/** A data-URI favicon of the plugin's icon in its colour, so browser tabs tell the manuals apart. */
+const favicon = (plugin) =>
+  'data:image/svg+xml,' +
+  encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="${plugin.color}" fill-rule="evenodd">${plugin.icon.map((d) => `<path d="${d}"/>`).join('')}</svg>`)
+
+function layout({ title, description, depth, nav, body, plugin }) {
   const up = '../'.repeat(depth)
   return `<!doctype html>
 <html lang="en">
@@ -84,8 +93,8 @@ function layout({ title, description, depth, nav, body }) {
 <meta name="description" content="${esc(description)}">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#000000">
-<link rel="icon" href="${up}assets/favicon.ico" sizes="48x48">
-<link rel="icon" href="${up}assets/favicon.svg" type="image/svg+xml">
+${plugin ? `<link rel="icon" href="${favicon(plugin)}" type="image/svg+xml">` : `<link rel="icon" href="${up}assets/favicon.ico" sizes="48x48">
+<link rel="icon" href="${up}assets/favicon.svg" type="image/svg+xml">`}
 <link rel="stylesheet" href="${up}assets/site.css">
 </head>
 <body>
@@ -116,7 +125,7 @@ function sideNav(current, pages, toc, depth) {
             })
             .join('')}</ul>`
         : ''
-      return `<li style="--c:${p.color}"${open ? ' class="open"' : ''}><a class="plug" href="${up}${p.slug}/index.html"><span class="px" aria-hidden="true"></span>${esc(p.title)}</a>${sub}</li>`
+      return `<li style="--c:${p.color}"${open ? ' class="open"' : ''}><a class="plug" href="${up}${p.slug}/index.html">${icon(p, 16)}${esc(p.title)}</a>${sub}</li>`
     })
     .join('')}</ul>`
 }
@@ -139,6 +148,7 @@ for (const plugin of plugins) {
   await mkdir(join(dist, plugin.slug), { recursive: true })
   for (const page of rendered) {
     const head = `<div class="plughead" style="--c:${plugin.color}">
+  ${icon(plugin, 40, 'icon big')}
   <div class="eyebrow">${esc(plugin.package)} · v${esc(release.version)}</div>
   <pre class="install"><code>pnpm add ${esc(plugin.package)}</code></pre>
   <p class="links"><a href="https://github.com/${plugin.repo}">Source</a><a href="https://www.npmjs.com/package/${plugin.package}">npm</a><a href="https://github.com/${plugin.repo}/blob/${release.tag}/CHANGELOG.md">Changelog</a><a href="https://github.com/${plugin.repo}/blob/${release.tag}/${page.mdPath}">View on GitHub</a></p>
@@ -151,6 +161,7 @@ for (const plugin of plugins) {
         depth: 1,
         nav: sideNav({ plugin, file: page.file }, rendered, page.toc, 1),
         body: head + page.html,
+        plugin,
       }),
     )
   }
@@ -160,7 +171,7 @@ for (const plugin of plugins) {
 const cards = overview
   .map(
     ({ plugin, release }) => `<a class="card" href="${plugin.slug}/index.html" style="--c:${plugin.color}">
-  <span class="px" aria-hidden="true"></span>
+  ${icon(plugin, 22)}
   <span class="name">${esc(plugin.title)}</span>
   <span class="ver">v${esc(release.version)}</span>
   <span class="pkg">${esc(plugin.package)}</span>

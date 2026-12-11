@@ -35,7 +35,7 @@ gh api repos/xtr-dev/payload-plugins/dispatches -f event_type=plugin-released
 
 ## Adding a plugin
 
-Add an entry to `plugins.json` (`slug`, `repo`, `package`, `title`, `color`, `summary`, and
+Add an entry to `plugins.json` (`slug`, `repo`, `package`, `title`, `color`, `icon` (SVG path data on a 24-unit grid, drawn with an even-odd fill), `summary`, and
 optionally `extraDocs`). The plugin needs at least one GitHub release. Then run
 `npm run sync && npm run build`.
 
