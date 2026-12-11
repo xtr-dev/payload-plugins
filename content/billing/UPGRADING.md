@@ -4,6 +4,69 @@ What to do when moving between versions of `@xtr-dev/payload-billing`, newest fi
 [changelog](https://github.com/xtr-dev/payload-billing/blob/main/CHANGELOG.md) lists every change.
 Until 1.0, a minor version can contain breaking changes.
 
+## To 0.11.2
+
+These apply when upgrading from 0.11.0 or older.
+
+### From 0.11.1 only: `status` is required again
+
+Version 0.11.1 was published by mistake with a change that made the `status` fields of payments,
+invoices and refunds optional in the generated types and dropped `NOT NULL` from their columns.
+0.11.2 takes that change out, so `status` is as it was in 0.11.0. Coming from 0.11.0 there is
+nothing to do. If you installed 0.11.1:
+
+- Run `payload generate:types` again; `status` is required in the generated types as before.
+- If you created and ran a migration for 0.11.1 on Postgres or SQLite, create and run another
+  one (`payload migrate:create`): it sets the three `status` columns back to `NOT NULL`. The
+  plugin never stored a document without a status, so no row has to change first.
+
+### `@xtr-dev/payload-tx` 0.2
+
+The plugin depends on `@xtr-dev/payload-tx` `^0.2.0` instead of `^0.1.1`, the range the
+automation, ecommerce and mailing plugins use. With the old range a project that installs several
+of these plugins got two copies of the package. Nothing changes in the plugin's behaviour:
+payload-tx 0.2.0 changed `claimUpdate` only, which this plugin does not call.
+
+### A new payment is validated before the provider is called
+
+A create with an invalid field (a `status` that is no option, a missing `currency`) used to start
+a payment at the provider and fail validation afterwards. The fields are validated first now, and
+such a create starts nothing at the provider. The error is the same `ValidationError`.
+
+- Field-level `beforeChange` hooks on the payments collection run twice for a create, the first
+  time on a copy of the data. A field hook of yours with a side effect (a counter, an email)
+  needs moving to a collection hook.
+- A create that fails after the provider call logs an error with the provider's payment id. See
+  [What happens on create](https://github.com/xtr-dev/payload-billing/blob/main/docs/payments.md#what-happens-on-create).
+- Nothing changes for a create that was valid.
+
+### Custom provider keys are options of the `provider` field
+
+The `provider` select listed `stripe`, `mollie` and `test`, so a payment for a provider of your
+own failed validation unless you added the key yourself. The plugin adds the `key` of every
+provider in `providers` to the options, with the provider's new optional `label` as its name in
+the admin panel.
+
+- With a custom provider on Postgres the field's enum type gets a new value, which is a schema
+  change: create a migration. Without custom providers the schema is unchanged.
+- If you added your key to the options through `collections.payments.extend`, you can remove
+  that. Left in place it does no harm: a key that is listed twice is kept once, with your label.
+- The exported `Payment` type's `provider` is `'stripe' | 'mollie' | 'test' | (string & {})`
+  instead of the three literals, so a custom key is assignable. Code that relies on `provider`
+  being exactly those three literals (an exhaustive `switch` with a `never` check) needs a
+  default branch.
+
+### Generated invoice numbers have three more digits
+
+A generated number was `INV-<unix time in ms>`, and two invoices created in the same millisecond
+got the same number, which failed the second create. It is `INV-<unix time in ms>-<three random
+digits>` now, for example `INV-1755289904123-042`. One server never hands out the same number
+twice, and a number is checked against the stored invoices before it is used.
+
+- Existing invoices keep their numbers. Code that parses a generated number as `INV-` followed by
+  digits only needs adjusting. A `number` you pass yourself is stored as before.
+- Creating an invoice without a `number` does one extra read.
+
 ## To 0.11.0
 
 These apply when upgrading from 0.10.0 or older.

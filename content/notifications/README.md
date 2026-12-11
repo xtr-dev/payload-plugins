@@ -8,7 +8,7 @@
   <a href="https://github.com/xtr-dev/payload-notifications/actions/workflows/ci.yml"><img src="https://github.com/xtr-dev/payload-notifications/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://payloadcms.com"><img src="https://img.shields.io/npm/dependency-version/@xtr-dev/payload-notifications/peer/payload" alt="Payload peer dependency range"></a>
   <a href="https://github.com/xtr-dev/payload-notifications/blob/main/LICENSE"><img src="https://img.shields.io/npm/l/@xtr-dev/payload-notifications" alt="License"></a>
-  <a href="https://xtr-dev.github.io/payload-plugins/notifications/"><img src="https://img.shields.io/badge/docs-xtr--dev.github.io-informational" alt="Documentation"></a>
+  <a href="https://plugins.xtr.dev/notifications/"><img src="https://img.shields.io/badge/docs-plugins.xtr.dev-informational" alt="Documentation"></a>
 </p>
 
 A [Payload](https://payloadcms.com) 3 plugin with the data model and API for an in-app notification inbox. Your server code creates notifications for one user or for everyone, and each signed-in user reads their own through Payload's REST, GraphQL or Local API.

@@ -1,6 +1,15 @@
-# @xtr-dev/payload-billing
+# Payload Billing
 
-[![npm version](https://badge.fury.io/js/@xtr-dev%2Fpayload-billing.svg)](https://badge.fury.io/js/@xtr-dev%2Fpayload-billing)
+<p align="center">
+  <img src="https://raw.githubusercontent.com/xtr-dev/payload-billing/main/.github/assets/logo.svg" width="96" height="96" alt="">
+</p>
+<p align="center">
+  <a href="https://www.npmjs.com/package/@xtr-dev/payload-billing"><img src="https://img.shields.io/npm/v/@xtr-dev/payload-billing?style=flat" alt="npm version"></a>
+  <a href="https://github.com/xtr-dev/payload-billing/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/xtr-dev/payload-billing/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <a href="https://payloadcms.com"><img src="https://img.shields.io/npm/dependency-version/@xtr-dev/payload-billing/peer/payload?style=flat" alt="Payload peer dependency range"></a>
+  <a href="https://github.com/xtr-dev/payload-billing/blob/main/LICENSE"><img src="https://img.shields.io/npm/l/@xtr-dev/payload-billing?style=flat" alt="licence"></a>
+  <a href="https://plugins.xtr.dev/billing/"><img src="https://img.shields.io/badge/docs-plugins.xtr.dev-informational?style=flat" alt="documentation"></a>
+</p>
 
 A [Payload CMS](https://payloadcms.com) 3 plugin for one-off payments. It adds `payments`,
 `invoices` and `refunds` collections. When your server creates a payment document, the plugin
@@ -8,6 +17,8 @@ starts the payment at a provider, the service that collects the money: Mollie, S
 built-in test provider that needs no account. The plugin registers the webhook endpoint through
 which the provider reports the result, and updates the payment from it. Invoices are optional: a
 payment that is linked to an invoice marks it paid.
+
+<p align="center"><img src="https://raw.githubusercontent.com/xtr-dev/payload-billing/main/.github/assets/screenshots/test-provider-checkout.png" width="420" alt="The test provider's checkout page for a EUR 189.00 payment, with iDEAL and the Instant Success scenario selected above the Process Test Payment button."></p>
 
 It is for developers who sell from a Payload site (orders, tickets, bookings) and want the
 payments and invoices as Payload documents.
@@ -156,7 +167,7 @@ export async function POST(request: Request) {
       // make a calculated field optional, hence the `!`.
       amount: invoice.amount!,
       currency: invoice.currency,
-      description: `Invoice ${invoice.number}`, // the number was generated: INV-<timestamp>
+      description: `Invoice ${invoice.number}`, // the number was generated: INV-<timestamp>-<3 digits>
       invoice: invoice.id,
       // Where the customer goes after paying. The plugin replaces {returnToken} with a random
       // token that it stores on the payment as payment.returnToken.
@@ -212,6 +223,8 @@ scenario decides how the payment ends. Pick a method and **Instant Success**, an
 
 Both documents are also in the admin panel under **Billing**. With **Declined Payment** the return
 route answers `{"payment":"failed","invoice":"open"}`.
+
+<p align="center"><img src="https://raw.githubusercontent.com/xtr-dev/payload-billing/main/.github/assets/screenshots/admin-invoice-paid.png" width="820" alt="An invoice in the Payload admin panel with status Paid and its Payment field linked to the payment that paid it."></p>
 
 - If your app runs on another port or host, set the environment variable `PAYLOAD_SERVER_URL`
   (for example `http://localhost:4000`). The plugin reads it itself and builds the test provider's
@@ -540,18 +553,22 @@ PaymentIntent's client secret, and `returnToken` from them.
   [Recover a missed webhook](https://github.com/xtr-dev/payload-billing/blob/main/docs/payments.md#recover-a-missed-webhook).
 - Payments that stay `pending` are not expired or cleaned up, and nothing prevents a double submit
   of your checkout from creating two payments.
-- The provider is called before Payload validates the payment's other fields and inserts the
-  document. A create that fails after that point leaves a payment at the provider that has no
-  document.
+- A new payment's fields are validated before the provider is called, so a create that fails
+  validation starts nothing at the provider. A create that fails after the provider call (the
+  insert fails, or a hook of yours throws on a database with transactions) leaves a payment at
+  the provider that has no document; the plugin cannot cancel it there. It logs an error with
+  the provider's payment id, except for a Local API create on a database without transactions.
+  See [What happens on create](https://github.com/xtr-dev/payload-billing/blob/main/docs/payments.md#what-happens-on-create).
 - A create that the plugin refuses (unknown provider, refund amount too high) throws Payload's
   `APIError` with status 400 and the reason as its message. REST answers with that status and
   message, and the admin panel shows it. An error from the provider itself, or from a hook of
   yours, is still an HTTP 500 with Payload's generic message and the reason in the server log.
 - Refund checks need Payload to read from the primary database, and at most 1000 refunds per
   payment are counted.
-- Invoice numbers come from the clock. Two invoices created in the same millisecond get the same
-  number, and the second create fails on the unique `number`. Pass your own `number` if you create
-  invoices in parallel.
+- A generated invoice number is the clock's millisecond and three random digits. One server never
+  hands out the same number twice. Two servers that create an invoice in the same millisecond draw
+  the same digits once in a thousand times; the second create then fails on the unique `number`
+  and can be sent again.
 - The test provider's `checkoutUrl` and Mollie's default webhook URL assume Payload's API is
   served under `/api`. With another `routes.api`, pass Mollie's `webhookUrl` option yourself. The
   test provider's checkout page has no such option.
