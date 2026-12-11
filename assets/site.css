@@ -19,7 +19,6 @@ a { color: var(--white); text-decoration-color: #555; text-underline-offset: 3px
 a:hover { text-decoration-color: var(--yellow); }
 ::selection { background: var(--yellow); color: var(--black); }
 .icon { flex: none; color: var(--c, var(--white)); }
-.icon.big { display: block; margin-bottom: 14px; }
 .px { display: inline-block; width: 10px; height: 10px; background: var(--c, var(--white)); flex: none; }
 
 .top { position: sticky; top: 0; z-index: 5; display: flex; justify-content: space-between; align-items: center; gap: 16px;
@@ -42,11 +41,10 @@ a:hover { text-decoration-color: var(--yellow); }
 
 .doc { padding: 40px clamp(20px, 5vw, 64px) 96px; min-width: 0; max-width: 860px; }
 .eyebrow { font-family: var(--font-mono); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
-.plughead { border-left: 3px solid var(--c); padding-left: 16px; margin-bottom: 32px; }
-.plughead .install { margin: 10px 0; display: inline-block; }
-.plughead .links { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; font-family: var(--font-mono); font-size: 13px; }
-.plughead .links a { color: var(--muted); }
-.plughead .links a:hover { color: var(--c); }
+.plugbar { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 8px; padding-bottom: 14px; border-bottom: 1px solid var(--line); font-family: var(--font-mono); font-size: 12.5px; color: var(--muted); }
+.plugbar span { margin-right: auto; }
+.plugbar a { color: var(--muted); }
+.plugbar a:hover { color: var(--c); text-decoration-color: var(--c); }
 
 h1, h2, h3, h4 { font-family: var(--font-head); font-weight: 600; color: var(--white); letter-spacing: -0.02em; line-height: 1.2; position: relative; scroll-margin-top: 64px; }
 h1 { font-size: clamp(32px, 4vw, 46px); letter-spacing: -0.03em; margin: 12px 0 20px; }

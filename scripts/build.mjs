@@ -158,12 +158,9 @@ for (const plugin of plugins) {
   }
   await mkdir(join(dist, plugin.slug), { recursive: true })
   for (const page of rendered) {
-    const head = `<div class="plughead" style="--c:${plugin.color}">
-  ${icon(plugin, 40, 'icon big')}
-  <div class="eyebrow">${esc(plugin.package)} · v${esc(release.version)}</div>
-  <pre class="install"><code>pnpm add ${esc(plugin.package)}</code></pre>
-  <p class="links"><a href="https://github.com/${plugin.repo}">Source</a><a href="https://www.npmjs.com/package/${plugin.package}">npm</a><a href="https://github.com/${plugin.repo}/blob/${release.tag}/CHANGELOG.md">Changelog</a><a href="https://github.com/${plugin.repo}/blob/${release.tag}/${page.mdPath}">View on GitHub</a></p>
-</div>`
+    // The READMEs open with their own icon, title and badges, so the site adds only one compact
+    // line of package facts and links above each page instead of a second header.
+    const head = `<p class="plugbar" style="--c:${plugin.color}"><span>${esc(plugin.package)} · v${esc(release.version)}</span><a href="https://github.com/${plugin.repo}">Source</a><a href="https://www.npmjs.com/package/${plugin.package}">npm</a><a href="https://github.com/${plugin.repo}/blob/${release.tag}/CHANGELOG.md">Changelog</a><a href="https://github.com/${plugin.repo}/blob/${release.tag}/${page.mdPath}">View on GitHub</a></p>`
     await writeFile(
       join(dist, plugin.slug, page.file),
       layout({
