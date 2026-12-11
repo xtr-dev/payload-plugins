@@ -109,12 +109,12 @@ ${plugin ? `<link rel="icon" href="${favicon(plugin)}" type="image/svg+xml">` : 
 <link rel="stylesheet" href="${up}assets/site.css">
 </head>
 <body>
-<header class="top">
-  <a class="brand" href="${up}index.html"><span class="px" aria-hidden="true"></span>xtr.dev / payload plugins</a>
-  <nav><a href="https://xtr.dev/">xtr.dev</a><a href="https://github.com/xtr-dev">GitHub</a></nav>
-</header>
 <div class="shell">
-  <aside class="side" aria-label="Plugins">${nav}</aside>
+  <aside class="side" aria-label="Plugins">
+    <a class="brand" href="${up}index.html"><span class="px" aria-hidden="true"></span>xtr.dev / payload plugins</a>
+    <nav aria-label="Plugins">${nav}</nav>
+    <p class="out"><a href="https://xtr.dev/">xtr.dev</a><a href="https://github.com/xtr-dev">GitHub</a></p>
+  </aside>
   <main class="doc">${body}</main>
 </div>
 <script src="${up}assets/toc.js" defer></script>

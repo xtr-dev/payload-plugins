@@ -1,5 +1,5 @@
 // Highlights the sidebar entry of the section being read. The current section is the last
-// h2 whose top has scrolled above a line just under the sticky header.
+// h2 whose top has scrolled above a line near the top of the window.
 ;(() => {
   const links = new Map([...document.querySelectorAll('.side .toc a')].map((a) => [a.hash.slice(1), a]))
   const heads = [...document.querySelectorAll('.doc h2[id]')].filter((h) => links.has(h.id))
@@ -8,7 +8,7 @@
   let current = null
 
   function update() {
-    const line = 100
+    const line = 60
     let active = heads[0]
     for (const h of heads) if (h.getBoundingClientRect().top <= line) active = h
     // At the very bottom the last sections may never reach the line; mark the last one then.
