@@ -1,4 +1,15 @@
-# @xtr-dev/payload-tx
+# Payload Transactions
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/xtr-dev/payload-tx/main/.github/assets/logo.svg" width="96" height="96" alt="">
+</p>
+<p align="center">
+  <a href="https://www.npmjs.com/package/@xtr-dev/payload-tx"><img src="https://img.shields.io/npm/v/@xtr-dev/payload-tx" alt="npm version"></a>
+  <a href="https://github.com/xtr-dev/payload-tx/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/xtr-dev/payload-tx/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status on main"></a>
+  <a href="https://payloadcms.com"><img src="https://img.shields.io/npm/dependency-version/@xtr-dev/payload-tx/peer/payload" alt="Payload peer dependency range"></a>
+  <a href="https://github.com/xtr-dev/payload-tx/blob/main/LICENSE"><img src="https://img.shields.io/npm/l/@xtr-dev/payload-tx" alt="licence"></a>
+  <a href="https://xtr-dev.github.io/payload-plugins/tx/"><img src="https://img.shields.io/badge/docs-xtr--dev.github.io-informational" alt="documentation"></a>
+</p>
 
 Database transaction helpers for authors of Payload CMS 3 plugins, on Postgres, SQLite and MongoDB.
 

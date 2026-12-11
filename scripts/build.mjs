@@ -35,7 +35,7 @@ function slugger() {
 /**
  * Points a link from a synced page at the right target: another synced page of the same plugin
  * becomes a site-relative link, and any other relative path goes to the file on GitHub at the
- * release tag (raw.githubusercontent.com for images, so they render).
+ * commit the docs were synced from (raw.githubusercontent.com for images, so they render).
  */
 function rewriteHref(href, { plugin, release, mdPath, image }) {
   // READMEs link to their docs with absolute GitHub URLs (relative links break on npmjs.com).
@@ -51,8 +51,8 @@ function rewriteHref(href, { plugin, release, mdPath, image }) {
   const target = posix.normalize(posix.join(posix.dirname(mdPath), path)).replace(/^\.\//, '')
   const frag = hash ? `#${hash}` : ''
   if (!image && (target === 'README.md' || release.docs.includes(target))) return pageFile(target) + frag
-  if (image) return `https://raw.githubusercontent.com/${plugin.repo}/${release.tag}/${target}`
-  return `https://github.com/${plugin.repo}/blob/${release.tag}/${target}${frag}`
+  if (image) return `https://raw.githubusercontent.com/${plugin.repo}/${release.ref ?? release.tag}/${target}`
+  return `https://github.com/${plugin.repo}/blob/${release.ref ?? release.tag}/${target}${frag}`
 }
 
 /** Renders one Markdown file; returns its HTML, its title (first h1) and its h2 headings for the table of contents. */
@@ -161,7 +161,7 @@ for (const plugin of plugins) {
   for (const page of rendered) {
     // The READMEs open with their own icon, title and badges, so the site adds only one compact
     // line of package facts and links above each page instead of a second header.
-    const head = `<p class="plugbar" style="--c:${plugin.color}"><span>${esc(plugin.package)} · v${esc(release.version)}</span><a href="https://www.npmjs.com/package/${plugin.package}">npm</a><a href="https://github.com/${plugin.repo}/blob/${release.tag}/CHANGELOG.md">Changelog</a><a href="https://github.com/${plugin.repo}/blob/${release.tag}/${page.mdPath}" aria-label="This page on GitHub" title="This page on GitHub"><svg class="gh" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></a></p>`
+    const head = `<p class="plugbar" style="--c:${plugin.color}"><span>${esc(plugin.package)} · v${esc(release.version)}</span><a href="https://www.npmjs.com/package/${plugin.package}">npm</a><a href="https://github.com/${plugin.repo}/blob/${release.tag}/CHANGELOG.md">Changelog</a><a href="https://github.com/${plugin.repo}/blob/${release.ref ?? release.tag}/${page.mdPath}" aria-label="This page on GitHub" title="This page on GitHub"><svg class="gh" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></a></p>`
     await writeFile(
       join(dist, plugin.slug, page.file),
       layout({

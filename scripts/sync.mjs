@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Copies each plugin's README.md, docs/*.md and any extraDocs from its latest GitHub release into content/<slug>/.
-// Docs are taken from the release tag, not main, so the manual always describes the version on npm.
+// Docs are taken from the release tag, so the manual describes the version on npm. Documentation-only
+// commits never cause a release, though, so when every file changed on the default branch since the
+// tag is documentation or repo housekeeping (see DOCS_ONLY), the docs come from that branch's head.
 // Set GITHUB_TOKEN to raise the API rate limit (the GitHub Actions token is enough).
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -17,33 +19,47 @@ async function api(path) {
   return res.json()
 }
 
-async function raw(repo, tag, path, { optional = false } = {}) {
-  const res = await fetch(`https://raw.githubusercontent.com/${repo}/${tag}/${path}`)
+async function raw(repo, ref, path, { optional = false } = {}) {
+  const res = await fetch(`https://raw.githubusercontent.com/${repo}/${ref}/${path}`)
   if (optional && res.status === 404) return null
-  if (!res.ok) throw new Error(`raw ${repo}@${tag}/${path}: ${res.status}`)
+  if (!res.ok) throw new Error(`raw ${repo}@${ref}/${path}: ${res.status}`)
   return res.text()
+}
+
+// Paths whose changes cannot alter what the npm package does.
+const DOCS_ONLY = /(\.md$|^docs\/|^\.github\/|^LICENSE$|^\.gitignore$)/
+
+/** The commit to read docs from: the default branch's head if only docs changed since the tag, else the tag. */
+async function docsRef(repo, tag) {
+  const info = await api(`repos/${repo}`)
+  const cmp = await api(`repos/${repo}/compare/${tag}...${info.default_branch}`)
+  if (!cmp || cmp.ahead_by === 0) return tag
+  // The compare API lists at most 300 files; with more, play safe and stay on the tag.
+  if (cmp.files.length >= 300 || !cmp.files.every((f) => DOCS_ONLY.test(f.filename))) return tag
+  return cmp.commits.at(-1).sha
 }
 
 for (const p of plugins) {
   const release = await api(`repos/${p.repo}/releases/latest`)
   if (!release) throw new Error(`${p.repo} has no GitHub release; publish one before adding it to plugins.json`)
   const tag = release.tag_name
-  const docsDir = (await api(`repos/${p.repo}/contents/docs?ref=${tag}`)) ?? []
+  const ref = await docsRef(p.repo, tag)
+  const docsDir = (await api(`repos/${p.repo}/contents/docs?ref=${ref}`)) ?? []
   const docs = docsDir.filter((f) => f.type === 'file' && f.name.endsWith('.md')).map((f) => f.path)
 
   const out = join(root, 'content', p.slug)
   // Start from an empty folder so pages removed upstream disappear here too.
   await rm(out, { recursive: true, force: true })
   await mkdir(out, { recursive: true })
-  await writeFile(join(out, 'README.md'), await raw(p.repo, tag, 'README.md'))
+  await writeFile(join(out, 'README.md'), await raw(p.repo, ref, 'README.md'))
   for (const path of docs) {
     await mkdir(dirname(join(out, path)), { recursive: true })
-    await writeFile(join(out, path), await raw(p.repo, tag, path))
+    await writeFile(join(out, path), await raw(p.repo, ref, path))
   }
   // plugins.json can list other Markdown files by path in "extraDocs" (e.g. UPGRADING.md). A file
   // missing at this tag is skipped, so a page can be listed before the release that adds it.
   for (const path of p.extraDocs ?? []) {
-    const md = await raw(p.repo, tag, path, { optional: true })
+    const md = await raw(p.repo, ref, path, { optional: true })
     if (md === null) continue
     await mkdir(dirname(join(out, path)), { recursive: true })
     await writeFile(join(out, path), md)
@@ -51,7 +67,7 @@ for (const p of plugins) {
   }
   await writeFile(
     join(out, 'release.json'),
-    JSON.stringify({ tag, version: tag.replace(/^v/, ''), published: release.published_at, docs }, null, 2) + '\n',
+    JSON.stringify({ tag, ref, version: tag.replace(/^v/, ''), published: release.published_at, docs }, null, 2) + '\n',
   )
-  console.log(`${p.repo}@${tag}: README + ${docs.length} doc page(s)`)
+  console.log(`${p.repo}@${tag}${ref === tag ? '' : ` + docs at ${ref.slice(0, 7)}`}: README + ${docs.length} doc page(s)`)
 }
