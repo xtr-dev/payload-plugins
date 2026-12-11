@@ -1,0 +1,61 @@
+# Keeps the manual in step with the plugins: pulls each plugin's docs from its latest GitHub
+# release, commits any change to content/, then builds the site and deploys it to GitHub Pages.
+# Runs hourly, by hand, or immediately when a plugin repo sends a "plugin-released" dispatch.
+name: Sync and deploy
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+  repository_dispatch:
+    types: [plugin-released]
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run sync
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Commit synced docs
+        id: commit
+        run: |
+          git add content
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "docs: sync plugin manuals from latest releases"
+            git push
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      # Hourly runs with nothing new skip the deploy; pushes, dispatches and manual runs always deploy.
+      - if: steps.commit.outputs.changed == 'true' || github.event_name != 'schedule'
+        run: npm run build
+      - if: steps.commit.outputs.changed == 'true' || github.event_name != 'schedule'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - if: steps.commit.outputs.changed == 'true' || github.event_name != 'schedule'
+        id: deploy
+        uses: actions/deploy-pages@v4

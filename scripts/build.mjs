@@ -1,0 +1,177 @@
+#!/usr/bin/env node
+// Renders content/ (written by sync.mjs) into a static site in dist/.
+// Every link inside the site is relative, so dist/ works under any base path
+// (GitHub Pages project path, a subfolder of xtr.dev, or a domain of its own).
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { basename, join, posix } from 'node:path'
+import { Marked } from 'marked'
+
+const root = new URL('..', import.meta.url).pathname
+const dist = join(root, 'dist')
+const plugins = JSON.parse(await readFile(join(root, 'plugins.json'), 'utf8'))
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+
+/** Output file name for a synced Markdown path: README.md becomes the plugin's index page. */
+const pageFile = (mdPath) => (mdPath === 'README.md' ? 'index.html' : basename(mdPath, '.md').toLowerCase() + '.html')
+
+/** Heading anchors follow GitHub's rules, so #fragment links written for GitHub keep working here. */
+function slugger() {
+  const seen = new Map()
+  return (text) => {
+    const base = text.toLowerCase().trim().replace(/<[^>]+>/g, '').replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-')
+    const n = seen.get(base) ?? 0
+    seen.set(base, n + 1)
+    return n ? `${base}-${n}` : base
+  }
+}
+
+/**
+ * Points a link from a synced page at the right target: another synced page of the same plugin
+ * becomes a site-relative link, and any other relative path goes to the file on GitHub at the
+ * release tag (raw.githubusercontent.com for images, so they render).
+ */
+function rewriteHref(href, { plugin, release, mdPath, image }) {
+  if (!href || /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('#') || href.startsWith('//')) return href
+  const [path, hash] = href.split('#')
+  const target = posix.normalize(posix.join(posix.dirname(mdPath), path)).replace(/^\.\//, '')
+  const frag = hash ? `#${hash}` : ''
+  if (!image && (target === 'README.md' || release.docs.includes(target))) return pageFile(target) + frag
+  if (image) return `https://raw.githubusercontent.com/${plugin.repo}/${release.tag}/${target}`
+  return `https://github.com/${plugin.repo}/blob/${release.tag}/${target}${frag}`
+}
+
+/** Renders one Markdown file; returns its HTML, its title (first h1) and its h2 headings for the table of contents. */
+function render(md, ctx) {
+  const slug = slugger()
+  const toc = []
+  let title = null
+  const marked = new Marked({ gfm: true })
+  marked.use({
+    walkTokens(token) {
+      if (token.type === 'link') token.href = rewriteHref(token.href, ctx)
+      if (token.type === 'image') token.href = rewriteHref(token.href, { ...ctx, image: true })
+    },
+    renderer: {
+      heading({ tokens, depth, text }) {
+        const inner = this.parser.parseInline(tokens)
+        const id = slug(text)
+        if (depth === 1 && !title) title = inner.replace(/<[^>]+>/g, '')
+        if (depth === 2) toc.push({ id, text: inner.replace(/<[^>]+>/g, '') })
+        return `<h${depth} id="${id}"><a class="anchor" href="#${id}" aria-hidden="true">#</a>${inner}</h${depth}>\n`
+      },
+    },
+  })
+  return { html: marked.parse(md), title, toc }
+}
+
+function layout({ title, description, depth, nav, body }) {
+  const up = '../'.repeat(depth)
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)}</title>
+<meta name="description" content="${esc(description)}">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="${up}assets/favicon.ico" sizes="48x48">
+<link rel="icon" href="${up}assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="${up}assets/site.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="${up}index.html"><span class="px" aria-hidden="true"></span>xtr.dev / payload plugins</a>
+  <nav><a href="https://xtr.dev/">xtr.dev</a><a href="https://github.com/xtr-dev">GitHub</a></nav>
+</header>
+<div class="shell">
+  <aside class="side" aria-label="Plugins">${nav}</aside>
+  <main class="doc">${body}</main>
+</div>
+</body>
+</html>
+`
+}
+
+function sideNav(current, pages, toc, depth) {
+  const up = '../'.repeat(depth)
+  return `<ul>${plugins
+    .map((p) => {
+      const open = current && p.slug === current.plugin.slug
+      const sub = open
+        ? `<ul class="pages">${pages
+            .map((pg) => {
+              const here = pg.file === current.file
+              const heads = here && toc.length ? `<ul class="toc">${toc.map((h) => `<li><a href="#${h.id}">${esc(h.text)}</a></li>`).join('')}</ul>` : ''
+              return `<li${here ? ' class="here"' : ''}><a href="${pg.file}">${esc(pg.label)}</a>${heads}</li>`
+            })
+            .join('')}</ul>`
+        : ''
+      return `<li style="--c:${p.color}"${open ? ' class="open"' : ''}><a class="plug" href="${up}${p.slug}/index.html"><span class="px" aria-hidden="true"></span>${esc(p.title)}</a>${sub}</li>`
+    })
+    .join('')}</ul>`
+}
+
+await rm(dist, { recursive: true, force: true })
+await mkdir(join(dist, 'assets'), { recursive: true })
+await cp(join(root, 'assets'), join(dist, 'assets'), { recursive: true })
+
+const overview = []
+for (const plugin of plugins) {
+  const dir = join(root, 'content', plugin.slug)
+  const release = JSON.parse(await readFile(join(dir, 'release.json'), 'utf8'))
+  const sources = ['README.md', ...release.docs]
+  const rendered = []
+  for (const mdPath of sources) {
+    const md = await readFile(join(dir, mdPath), 'utf8')
+    const r = render(md, { plugin, release, mdPath })
+    rendered.push({ mdPath, file: pageFile(mdPath), label: mdPath === 'README.md' ? 'Guide' : r.title ?? basename(mdPath, '.md'), ...r })
+  }
+  await mkdir(join(dist, plugin.slug), { recursive: true })
+  for (const page of rendered) {
+    const head = `<div class="plughead" style="--c:${plugin.color}">
+  <div class="eyebrow">${esc(plugin.package)} · v${esc(release.version)}</div>
+  <pre class="install"><code>pnpm add ${esc(plugin.package)}</code></pre>
+  <p class="links"><a href="https://github.com/${plugin.repo}">Source</a><a href="https://www.npmjs.com/package/${plugin.package}">npm</a><a href="https://github.com/${plugin.repo}/blob/${release.tag}/CHANGELOG.md">Changelog</a><a href="https://github.com/${plugin.repo}/blob/${release.tag}/${page.mdPath}">View on GitHub</a></p>
+</div>`
+    await writeFile(
+      join(dist, plugin.slug, page.file),
+      layout({
+        title: `${page.title ?? plugin.title} · ${plugin.package}`,
+        description: plugin.summary,
+        depth: 1,
+        nav: sideNav({ plugin, file: page.file }, rendered, page.toc, 1),
+        body: head + page.html,
+      }),
+    )
+  }
+  overview.push({ plugin, release })
+}
+
+const cards = overview
+  .map(
+    ({ plugin, release }) => `<a class="card" href="${plugin.slug}/index.html" style="--c:${plugin.color}">
+  <span class="px" aria-hidden="true"></span>
+  <span class="name">${esc(plugin.title)}</span>
+  <span class="ver">v${esc(release.version)}</span>
+  <span class="pkg">${esc(plugin.package)}</span>
+  <span class="sum">${esc(plugin.summary)}</span>
+</a>`,
+  )
+  .join('\n')
+
+await writeFile(
+  join(dist, 'index.html'),
+  layout({
+    title: 'Payload CMS plugins · xtr.dev',
+    description: 'Manuals for the open-source Payload CMS plugins by xtr.dev, kept in step with each plugin’s latest release.',
+    depth: 0,
+    nav: sideNav(null, [], [], 0),
+    body: `<div class="eyebrow">Open source · MIT</div>
+<h1>Payload CMS plugins</h1>
+<p class="intro">Plugins for <a href="https://payloadcms.com">Payload 3</a> that I use in my own products. Each manual here is the documentation of the version currently on npm, rebuilt whenever a plugin is released.</p>
+<div class="cards">${cards}</div>`,
+  }),
+)
+console.log(`built ${overview.length} plugins into dist/`)

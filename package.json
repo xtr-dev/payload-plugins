@@ -1,0 +1,14 @@
+{
+  "name": "payload-plugins-docs",
+  "private": true,
+  "type": "module",
+  "description": "Combined manual for the xtr-dev Payload CMS plugins, synced from each plugin's latest release.",
+  "scripts": {
+    "sync": "node scripts/sync.mjs",
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs && npx --yes serve dist"
+  },
+  "dependencies": {
+    "marked": "^18.4.1"
+  }
+}
