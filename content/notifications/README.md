@@ -4,14 +4,16 @@
 
 The data model and API for an in-app notification inbox in a [Payload](https://payloadcms.com) 3 project. Your server code creates notifications for one user or for everyone, and each signed-in user reads their own through Payload's REST, GraphQL or Local API.
 
+Recipients are always documents of the auth collection with the slug `users`. The slug is not configurable, so users of any other auth collection (say `customers`) cannot receive notifications.
+
 The plugin adds:
 
 - a `notifications` collection with access rules that show each user their own notifications and the broadcasts;
 - read state per user, including for broadcasts, with endpoints to mark a notification read or unread;
 - channels (categories such as "orders" or "marketing") that each user can opt out of;
-- optional web push delivery to browsers, described in [WEBPUSH.md](./WEBPUSH.md).
+- optional web push delivery to browsers, described in [WEBPUSH.md](https://github.com/xtr-dev/payload-notifications/blob/main/WEBPUSH.md).
 
-It does not include an inbox UI, an unread-count endpoint, realtime delivery or email. You render the inbox yourself and poll for new notifications. [Showing an inbox](#showing-an-inbox) has the queries.
+It does not include an inbox UI, an unread-count endpoint, realtime delivery or email. You render the inbox yourself and poll for new notifications. [Showing an inbox](#showing-an-inbox) has a page and the queries.
 
 ```typescript
 // payload.config.ts
@@ -27,8 +29,6 @@ await payload.create({
 const { docs } = await payload.find({ collection: 'notifications', overrideAccess: false, user })
 ```
 
-This is a 0.x package: a minor version can contain breaking changes. Read the [upgrade notes](#upgrade-notes) before updating.
-
 ## Contents
 
 - [Requirements](#requirements)
@@ -41,18 +41,19 @@ This is a 0.x package: a minor version can contain breaking changes. Read the [u
 - [Customizing collections](#customizing-collections)
 - [Reference](#reference)
 - [Limits and caveats](#limits-and-caveats)
-- [Upgrade notes](#upgrade-notes)
+- [Upgrading](#upgrading)
 - [Development](#development)
 
 ## Requirements
 
 | | |
 |---|---|
-| Payload | `^3.37.0` (peer dependency). The test suite runs on 3.94.2 |
+| Payload | `^3.37.0` (peer dependency). The test suite runs on 3.94.2 only, so older versions in the range are untested |
 | React | `^18.2.0 \|\| ^19.0.0` (peer dependency). Only the `usePushNotifications` hook in `/client` uses it |
 | Node.js | `^18.20.2 \|\| >=20.9.0`. The package is ESM only |
-| Database | MongoDB, Postgres and SQLite adapters. CI runs on SQLite. The quick start and the unread query in this README were also run on Postgres 16 and MongoDB 7 |
-| Your config | An auth collection with the slug `users`, and a `role` field on it if anyone should be an admin. See [Access](#access) |
+| Database | MongoDB, Postgres and SQLite adapters. CI runs on SQLite. The access rules, the quick start and the unread query were also run on Postgres 16 and MongoDB 7. |
+| Your config | An auth collection with the slug `users`. All recipients live there. If you define no auth collection at all, Payload adds a `users` collection and the plugin uses that |
+| Admins | Either a `role` field on `users` whose value `'admin'` marks an admin, or your own rule in the [`isAdmin` option](#using-a-different-admin-rule) |
 
 The plugin adds no admin panel components, so `payload generate:importmap` is not needed. It needs no environment variables unless you enable web push.
 
@@ -64,7 +65,7 @@ The plugin adds no admin panel components, so `payload generate:importmap` is no
    pnpm add @xtr-dev/payload-notifications
    ```
 
-2. Add the plugin to your Payload config, and give `users` a `role` field. The plugin does not add this field. It treats a user whose `role` is exactly `'admin'` as an admin of all notification data, so only admins may be allowed to set it.
+2. Add the plugin to your Payload config, and give `users` a `role` field. The plugin does not add this field. By default it treats a `users` document whose `role` is exactly `'admin'` as an admin of all notification data, so admins must be the only ones able to set it.
 
    ```typescript
    import type { FieldAccess } from 'payload'
@@ -103,46 +104,53 @@ The plugin adds no admin panel components, so `payload generate:importmap` is no
    })
    ```
 
-   On a new project, register the first user as an admin with `POST /api/users/first-register` and a body of `{ "email": "...", "password": "...", "role": "admin" }`.
+3. Make someone an admin.
 
-3. Update the database and the generated types. The plugin adds four collections. On Postgres and SQLite, create and run a migration. MongoDB needs no migration. In development the Postgres and SQLite adapters apply schema changes on start unless you set `push: false`.
+   - **New project:** register the first user with `POST /api/users/first-register` and a body of `{ "email": "...", "password": "...", "role": "admin" }`. Payload creates the first user without applying access control, which is why `role` is accepted although nobody is signed in. The endpoint answers 403 once a user exists.
+   - **Existing project:** the field access above stops everyone from setting `role` through the API until there is an admin. Set it from server code, where the Local API skips access control: `await payload.update({ collection: 'users', id, data: { role: 'admin' } })`.
 
-   ```bash
-   pnpm payload migrate:create add_notifications
-   pnpm payload migrate
-   pnpm payload generate:types
-   ```
+4. Update the database. The plugin adds four collections.
 
-4. Create a notification and read it as its recipient. Save this as `scripts/notify.ts`, and change the config import if your project has no `@payload-config` alias.
+   - **In development,** the Postgres and SQLite adapters apply schema changes when the app starts (unless you set `push: false`), so there is nothing to run.
+   - **For production** on Postgres or SQLite, create a migration and run it on deploy:
+
+     ```bash
+     pnpm payload migrate:create add_notifications
+     pnpm payload migrate
+     ```
+
+   - MongoDB needs no migration in either case.
+
+   Then regenerate the types: `pnpm payload generate:types`.
+
+5. Create a notification and read it as its recipient. Save this as `scripts/notify.ts`, and change the config import if your project has no `@payload-config` alias.
 
    ```typescript
    import config from '@payload-config'
    import { getPayload } from 'payload'
 
+   // `message` is rich text. This builds the smallest Lexical editor state: one paragraph of plain text.
+   const textMessage = (text: string) => ({
+     root: {
+       type: 'root',
+       children: [{ type: 'paragraph', version: 1, children: [{ type: 'text', text, version: 1 }] }],
+       direction: null,
+       format: '' as const,
+       indent: 0,
+       version: 1,
+     },
+   })
+
    const payload = await getPayload({ config })
    // Any existing user will do as the recipient.
    const { docs: [user] } = await payload.find({ collection: 'users', limit: 1 })
+   if (!user) throw new Error('Create a user first (step 3).')
 
    await payload.create({
      collection: 'notifications',
      data: {
        title: 'Order shipped',
-       message: {
-         root: {
-           type: 'root',
-           children: [
-             {
-               type: 'paragraph',
-               version: 1,
-               children: [{ type: 'text', text: 'Your order is on its way.', version: 1 }],
-             },
-           ],
-           direction: null,
-           format: '',
-           indent: 0,
-           version: 1,
-         },
-       },
+       message: textMessage('Your order is on its way.'),
        recipient: user.id,
        channel: 'orders',
      },
@@ -167,58 +175,53 @@ The plugin adds no admin panel components, so `payload generate:importmap` is no
    [ { title: 'Order shipped', audience: 'user', isRead: false } ]
    ```
 
-5. The same inbox over REST: sign in as the recipient and request `GET /api/notifications`. Any other user gets an empty list, and a request without a session gets 403.
+6. The same inbox over REST: sign in as the recipient and request `GET /api/notifications`. Any other user gets an empty list. A request without a session gets 403, which is Payload's answer for a collection the caller may not read.
 
 ## Access
 
-A user document with `role === 'admin'` is an **admin**. The check is that exact comparison, in all four collections. The plugin does not add the `role` field and has no option to change the check.
+An **admin** may read, create, update and delete all notification data. By default an admin is a document of the `users` collection with `role === 'admin'`. The same check is used in all four collections.
+
+A signed-in user of any other auth collection is not a recipient and, by default, not an admin. Their requests to the four collections and to the plugin's endpoints get 403, also when their id equals the id of a `users` document. Server code that passes a `user` to the Local API should pass a document that has its `collection` property, as returned by `payload.auth` and `payload.login`. A user document without that property is taken to be a `users` document.
 
 | If your project has | What happens |
 |---|---|
-| No collection with the slug `users` | The config fails to build with `Field Recipient has invalid relationship 'users'`. The plugin's relationships to `users` are fixed |
-| `users` without a `role` field, or with a `roles` array | Nobody is an admin. Server code using the Local API still works, because the Local API skips access control by default. Nobody can create or delete notifications through REST, GraphQL or the admin panel |
+| No collection with the slug `users`, but another auth collection | The config fails to build with `Field Recipient has invalid relationship 'users'` |
+| `users` without a `role` field, or with a `roles` array | Nobody is an admin until you set [`isAdmin`](#using-a-different-admin-rule). Server code using the Local API still works, because the Local API skips access control by default |
 | A `role` field that users can change on their own document | Any user can make themselves an admin of all notifications. Payload lets a signed-in user update user documents by default, so restrict the field as in the [quick start](#quick-start) |
 
 Default access to `notifications`:
 
-| Operation | Admin | Other signed-in users |
+| Operation | Admin | Other users of `users` |
 |---|---|---|
 | read | all | notifications whose `recipient` is them, and broadcasts |
 | create, delete | yes | no |
 | update | all fields | `isRead`, `readAt` and the [recipient-editable fields](#recipient-editable-fields) of notifications whose `recipient` is them |
 
-Requests without a signed-in user are refused. Users cannot delete or dismiss their own notifications. To let them hide one, add an `archived` checkbox and list it in [`recipientEditableFields`](#recipient-editable-fields).
+Users cannot delete or dismiss their own notifications. To let them hide one, add an `archived` checkbox and list it in [`recipientEditableFields`](#recipient-editable-fields).
 
-A notification with `audience: 'user'` and no recipient is visible only to admins. An empty recipient is never treated as a broadcast. Such rows arise when a user row is deleted directly in a Postgres or SQLite database, which sets `recipient` to null, and when you create a notification that way on purpose.
+A notification with `audience: 'user'` and no recipient is visible only to admins. An empty recipient is never treated as a broadcast. You get such a row by creating one on purpose, or by deleting a user row directly in a Postgres or SQLite database, which sets `recipient` to null.
 
-The other three collections let a signed-in user see and manage only the rows that belong to them. [Collections](#collections) lists the rules.
+In the three other collections (`notification-reads`, `channel-subscriptions` and `push-subscriptions`) a user sees and manages only their own rows. [Collections](#collections) lists the rules.
 
-In the admin panel the four collections appear ungrouped and none is hidden. A non-admin who can open the panel sees the documents the tables above allow.
+The four collections appear in the admin panel, ungrouped. A non-admin who can open the panel sees the documents the tables above allow. To group or hide a collection, set `admin.group` or `admin.hidden` through [`collectionOverrides`](#customizing-collections).
 
 ### Using a different admin rule
 
-Replace `access` on each collection through [`collectionOverrides`](#customizing-collections):
+Set `isAdmin`. It replaces the default check everywhere the plugin asks whether someone is an admin: the access rules of all four collections, the field-level update rule on `notifications`, and the hooks that make a non-admin the owner of the rows they write.
 
 ```typescript
-import type { Access } from 'payload'
-
-const isStaff: Access = ({ req }) => Boolean(req.user?.roles?.includes('staff'))
-
 notificationsPlugin({
   channels: [{ id: 'orders', name: 'Order updates' }],
-  collectionOverrides: {
-    notifications: (config) => ({
-      ...config,
-      access: { ...config.access, create: isStaff, delete: isStaff },
-    }),
-  },
+  isAdmin: ({ req }) => req.user?.collection === 'users' && Boolean(req.user.roles?.includes('staff')),
 })
 ```
 
-Two rules stay tied to `role === 'admin'` whatever you override:
+- The function receives `{ req }` and returns a boolean or a promise of one, so it can query the database.
+- It is called only when `req.user` is set, and for users of every auth collection. Check `req.user.collection`, as above, unless admins of another collection should qualify.
+- An admin from another auth collection (`isAdmin: ({ req }) => req.user?.collection === 'admins'`) can manage all notification data but has no inbox: the [read endpoints](#marking-read-and-unread) and the [subscription endpoints](#subscription-endpoints) answer 403 for them.
+- With `isAdmin` set, `role === 'admin'` has no meaning to the plugin.
 
-- On `notifications`, field-level update access is applied after your override. A user who is not `role === 'admin'` can update only `isRead`, `readAt` and the `recipientEditableFields`; changes to other fields are dropped without an error.
-- On `notification-reads`, `channel-subscriptions` and `push-subscriptions`, a hook sets the `user` of a row written by a non-admin to that user.
+To change a single operation instead, replace that `access` function through [`collectionOverrides`](#customizing-collections). Updates need care: field-level access on `notifications` is applied after your override and follows `isAdmin`. An override of `access.update` alone lets more people send an update, but their changes to fields such as `title` are still dropped.
 
 ## Sending notifications
 
@@ -226,12 +229,12 @@ Create notifications from server code with the Local API, which skips access con
 
 Who can see a notification depends on its **audience**:
 
-| `data` on create | Stored `audience` | Visible to |
-|---|---|---|
-| `recipient` set | `user` | the recipient and admins |
-| no `recipient` | `broadcast` | every signed-in user, including users created later |
-| no `recipient`, `audience: 'user'` | `user` | admins only |
-| `recipient` set, `audience: 'broadcast'` | rejected | Throws a `ValidationError` (HTTP 400): "A broadcast cannot have a recipient." |
+| `data` on create | Result |
+|---|---|
+| `recipient` set | `audience: 'user'`. Visible to the recipient and admins |
+| no `recipient` | `audience: 'broadcast'`. Visible to every user of `users`, including users created later |
+| no `recipient`, `audience: 'user'` | Visible to admins only |
+| `recipient` set, `audience: 'broadcast'` | Rejected with a `ValidationError` (HTTP 400): "A broadcast cannot have a recipient." |
 
 The audience is set from the recipient only on create, and only when you leave it out. It does not change when the recipient is removed.
 
@@ -240,30 +243,61 @@ A broadcast:
 ```typescript
 await payload.create({
   collection: 'notifications',
-  data: { title: 'Maintenance tonight', message, channel: 'orders' },
+  data: { title: 'Maintenance tonight', message: textMessage('Back at 23:00.'), channel: 'orders' },
 })
 ```
 
-`message` is a rich text field that uses the `editor` of your Payload config. With Lexical it takes an editor state like the one in the [quick start](#quick-start). The generated `Notification` type requires `version` on every node and `direction`, `format`, `indent` and `version` on the root.
-
-`channel` is optional and must be one of the configured channel ids. A notification without a channel is not assigned one.
+- **Several users, but not all.** There is no audience for a list or a segment. Create one personal notification per user.
+- **New users and old broadcasts.** A user who signs up today sees every broadcast ever sent, and all of them count as unread. The [unread query](#unread-notifications-and-the-unread-count) shows how to leave out broadcasts from before the user existed. Delete broadcasts you no longer want anyone to see.
+- **`message`** is a rich text field that uses the `editor` of your Payload config. There is no plain-text shortcut: a string is rejected with a `ValidationError`. With Lexical, build the editor state with a helper like `textMessage` from the [quick start](#quick-start). The generated `Notification` type requires `version` on every node, and `direction`, `format`, `indent` and `version` on the root.
+- **`channel`** is optional and must be one of the configured channel ids.
+- **Links.** The collection has no link or URL field. Add one through [`collectionOverrides`](#customizing-collections).
 
 ## Showing an inbox
 
-### Listing
+### A page
 
-```typescript
-const { docs } = await payload.find({
-  collection: 'notifications',
-  overrideAccess: false,
-  user,
-  sort: '-createdAt',
-})
+A Next.js server component that authenticates the request, lists the user's notifications and renders each `message`. `RichText` comes from `@payloadcms/richtext-lexical`, which a project with the Lexical editor already has.
+
+```tsx
+// app/(frontend)/notifications/page.tsx
+import config from '@payload-config'
+import { RichText } from '@payloadcms/richtext-lexical/react'
+import { headers } from 'next/headers'
+import { getPayload } from 'payload'
+
+export default async function NotificationsPage() {
+  const payload = await getPayload({ config })
+  // Reads the session cookie (or an Authorization header) of the incoming request.
+  const { user } = await payload.auth({ headers: await headers() })
+  if (!user) return <p>Sign in to see your notifications.</p>
+
+  const { docs } = await payload.find({
+    collection: 'notifications',
+    overrideAccess: false,
+    user,
+    sort: '-createdAt',
+    depth: 0,
+  })
+
+  return (
+    <ul>
+      {docs.map((notification) => (
+        <li key={notification.id}>
+          <strong>{notification.title}</strong> {notification.isRead ? '' : '(unread)'}
+          <RichText data={notification.message} />
+        </li>
+      ))}
+    </ul>
+  )
+}
 ```
 
-From the browser, `GET /api/notifications?sort=-createdAt&depth=0` with the user's session returns the same list.
+`depth: 0` returns `recipient` as an id instead of the whole user document.
 
-On a broadcast, `isRead` and `readAt` in the result are the requesting user's own read state, not the values stored on the shared row. This applies to REST, GraphQL and any Local API call that passes `user`. A Local API call without `user` returns the stored values. It costs one extra query per `find` or `findByID` that returns at least one broadcast.
+From the browser, `GET /api/notifications?sort=-createdAt&depth=0` with the user's session returns the same list. The collection is also in Payload's GraphQL schema (`Notifications`, `updateNotification` and so on). The plugin's own endpoints, for read state and subscriptions, are REST only.
+
+On a broadcast, `isRead` and `readAt` in the result are the requesting user's own read state, not the values stored on the shared row. This applies to REST, GraphQL and any Local API call that passes `user` or `req`. A Local API call without a user returns the stored values. The plugin makes one extra query for each `find` or `findByID` that returns at least one broadcast.
 
 There is no realtime channel. Poll the list or the unread count.
 
@@ -279,21 +313,21 @@ Both respond with `{ id, isRead, readAt }` and work for personal notifications a
 | Status | When |
 |---|---|
 | 401 | Not signed in |
-| 404 | The id does not exist, or the user cannot see that notification |
-| 403 | A personal notification of another user. This includes admins: only the recipient changes the read state |
+| 404 | The id does not exist, or the user cannot see that notification. For a non-admin this includes every personal notification of another user |
+| 403 | An admin tries this on another user's personal notification: admins can see it, but only the recipient changes its read state. Also any signed-in user who is not a `users` document |
 
 For a personal notification the endpoints set `isRead` and `readAt` on the notification. For a broadcast they create or delete the user's **read receipt**, a row in `notification-reads` that says one user has read one broadcast, so other users are unaffected. There is no endpoint that marks everything read.
 
-A recipient can also `PATCH` `isRead` on their own personal notification, but that does not set `readAt`, and a `PATCH` on a broadcast by a non-admin is refused with 403. Use the endpoints.
+A recipient can also `PATCH` `isRead` on their own personal notification. Any write that sets `isRead` keeps `readAt` in step: it is set to the current time when the notification becomes read, unless the same write supplies one, and cleared when it becomes unread. A `PATCH` on a broadcast by a non-admin is refused with 403, so use the endpoints for broadcasts.
 
 ### Unread notifications and the unread count
 
-`where: { isRead: { equals: false } }` is not enough: the filter runs in the database against the stored flag, which says nothing about one user's state on a broadcast. Unread for a user means their unread personal notifications plus the broadcasts they have no read receipt for:
+`where: { isRead: { equals: false } }` is not enough: the filter runs in the database against the stored flag, which says nothing about one user's state on a broadcast. Unread for a user means their unread personal notifications plus the broadcasts they have no read receipt for. The plugin does not export this query, because the last part depends on choices that are yours, such as the `createdAt` line below.
 
 ```typescript
 import type { Payload, Where } from 'payload'
 
-async function unreadWhere(payload: Payload, user: { id: number | string }): Promise<Where> {
+async function unreadWhere(payload: Payload, user: { createdAt: string; id: number | string }): Promise<Where> {
   const { docs: receipts } = await payload.find({
     collection: 'notification-reads',
     depth: 0,
@@ -308,6 +342,8 @@ async function unreadWhere(payload: Payload, user: { id: number | string }): Pro
       {
         and: [
           { audience: { equals: 'broadcast' } },
+          // Optional: skip broadcasts sent before this user existed.
+          { createdAt: { greater_than_equal: user.createdAt } },
           ...(readBroadcasts.length > 0 ? [{ id: { not_in: readBroadcasts } }] : []),
         ],
       },
@@ -323,19 +359,11 @@ const { totalDocs: unreadCount } = await payload.count({
   user,
   where,
 })
-
-const { docs: unread } = await payload.find({
-  collection: 'notifications',
-  overrideAccess: false,
-  user,
-  where,
-  sort: '-createdAt',
-})
 ```
 
-The query lists the ids of every broadcast the user has read, so it grows with that number. Deleting old broadcasts deletes their read receipts.
+Pass the same `where` to `payload.find` to list the unread notifications. The query lists the ids of every broadcast the user has read, so it grows with that number. Deleting old broadcasts deletes their read receipts.
 
-To give the browser a badge count, put the function behind an endpoint in your Payload config:
+To give the browser a badge count, put the function behind an endpoint in your Payload config. Passing `req` with `overrideAccess: false` applies the access rules of `req.user`.
 
 ```typescript
 endpoints: [
@@ -366,16 +394,21 @@ A **channel** is a category of notification, defined in the `channels` option. E
 
 An opt-out has two effects:
 
-- With web push, the default delivery sends nothing to a recipient who opted out of the notification's channel. This is separate from the `channels` of a push subscription, which select channels per browser. See [WEBPUSH.md](./WEBPUSH.md#automatic-pushes).
+- With web push, the default delivery sends nothing to a recipient who opted out of the notification's channel.
 - `subscribedChannelsWhere` returns a `where` clause that leaves out the user's opted-out channels, for personal notifications and broadcasts.
 
 An opt-out is a preference, not access control. The notification is still stored, the user can still read it by querying without the clause, and it shows up again when they subscribe.
 
-If you deliver through other means, such as email or a custom `webPush.findSubscriptions`, call `isSubscribedToChannel` yourself before sending.
+Two related things are easy to confuse with it:
+
+- The **`channels` of a push subscription** are the channel ids one browser asked for when it subscribed to web push. A subscription without channels receives every channel, and one with channels only those. The user's opt-out comes first. See [Subscribing in the browser](https://github.com/xtr-dev/payload-notifications/blob/main/WEBPUSH.md#4-subscribing-in-the-browser).
+- **`webPush.findSubscriptions`** is a function you can supply that returns the push subscriptions a notification is pushed to, in place of the default lookup by `recipient`. Opt-outs are not applied to its result. See [Automatic pushes](https://github.com/xtr-dev/payload-notifications/blob/main/WEBPUSH.md#automatic-pushes).
+
+If you deliver through `findSubscriptions` or through other means such as email, call `isSubscribedToChannel` yourself before sending.
 
 ### Subscription endpoints
 
-All three need a signed-in user (401 otherwise) and act only on that user.
+All three need a signed-in user of `users` (401 without a session, 403 for a user of another auth collection) and act only on that user.
 
 | Request | Response |
 |---|---|
@@ -409,14 +442,14 @@ Every helper takes `{ payload, user, req? }`. `user` is a user document or an id
 | `subscribeToChannel` | `channel` | `Promise<{ id, name, description?, subscribed: true }>` | `UnknownChannelError` if `channel` is not configured |
 | `unsubscribeFromChannel` | `channel` | The same with `subscribed: false` | `UnknownChannelError` |
 | `setChannelSubscription` | `channel`, `subscribed` | The same with the given `subscribed` | `UnknownChannelError` |
-| `isSubscribedToChannel` | `channel` | `Promise<boolean>`. `true` unless the user opted out, also for a channel that is not configured | |
+| `isSubscribedToChannel` | `channel` | `Promise<boolean>`. `true` unless the user opted out, including for a channel that is not configured | |
 | `listChannelSubscriptions` | | `Promise<{ id, name, description?, subscribed }[]>`, in the order of the `channels` option | |
 | `getUnsubscribedChannels` | | `Promise<string[]>`, the ids the user opted out of | |
 | `subscribedChannelsWhere` | | `Promise<Where>` for `notifications`. `{}` when the user has no opt-outs | |
 
 ## Web push
 
-Web push shows a system notification in the user's browser, also when your site is not open. It is off unless you set `webPush`:
+Web push shows a system notification in the user's browser, even when your site is not open. It is off until `webPush.enabled` is `true`:
 
 ```typescript
 notificationsPlugin({
@@ -431,7 +464,14 @@ notificationsPlugin({
 })
 ```
 
-VAPID keys are the key pair that identifies your server to the browser's push service. `enabled` registers the subscribe endpoints and allows sending. `autoPush` pushes each newly created notification to the browsers of its `recipient`. A broadcast is not pushed unless you supply `findSubscriptions`. You also serve the bundled service worker and ask the user for permission in the browser. [WEBPUSH.md](./WEBPUSH.md) covers each step and every option.
+- **`enabled`** registers the subscribe endpoints and allows sending. With `webPush` left out or `enabled: false`, there are no push endpoints, nothing is sent, and `push-subscriptions` is admin-only.
+- **`autoPush`** pushes each newly created notification to the browsers of its `recipient`. It does nothing without `enabled`. With `enabled` alone you send pushes yourself through `WebPushManager`.
+- **VAPID keys** are the key pair that identifies your server to the browser's push service. Generate them with `npx web-push generate-vapid-keys`.
+- **Nothing to install.** The `web-push` package is a dependency of this one.
+- **A failed push never fails the create.** The notification is stored and the failure is logged through `payload.logger`. Log lines carry ids and status codes, never the title or body.
+- **Broadcasts are not pushed** unless you supply `findSubscriptions`.
+
+You also serve the bundled service worker and ask the user for permission in the browser. [WEBPUSH.md](https://github.com/xtr-dev/payload-notifications/blob/main/WEBPUSH.md) covers each step and every option.
 
 ## Customizing collections
 
@@ -501,7 +541,7 @@ notificationsPlugin({
 - Use dots for nested fields (groups, named tabs, arrays, blocks). A path covers everything below it, so `'preferences'` opens the whole group. Listing a field inside an array or blocks field also lets recipients add and remove its rows.
 - The rule is field-level `access.update`, so it applies to REST, GraphQL and the Local API with `overrideAccess: false`. As with any Payload field access, a change to a field the user may not update is dropped without an error, and the rest of the update goes through.
 - A field that is not listed is admin-only. If it has an `access.update` of its own, an admin must pass that rule too.
-- A listed field keeps the definition you gave it. Without an `access.update` of its own, the recipient can update it. With one, only that rule applies.
+- A listed field is left exactly as you defined it. If you gave it an `access.update`, that rule decides. If you did not, the recipient can update it.
 - `recipient` and `audience` cannot be listed, and a path that matches no field throws when the config is built.
 - Recipients still reach only their own personal notifications. This option does not widen which documents they can update.
 
@@ -509,12 +549,13 @@ notificationsPlugin({
 
 ### Plugin options
 
-`notificationsPlugin(options?)`. Called without an argument it configures one channel with the id `default`.
+`notificationsPlugin()` without an argument configures one channel with the id `default`. An options object must contain `channels`: `notificationsPlugin({})` throws a `TypeError` when the config is built.
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `channels` | `{ id: string; name: string; description?: string }[]` | required when you pass options | The channels. `id` is the stored value and `name` the label in the admin panel. An empty array throws `No channels defined for notifications plugin` |
-| `webPush` | `WebPushConfig` | none | Enables [web push](#web-push). Options are in [WEBPUSH.md](./WEBPUSH.md#2-plugin-configuration) |
+| `channels` | `{ id: string; name: string; description?: string }[]` | required in an options object | The channels. `id` is the stored value and `name` the label in the admin panel. An empty array throws `No channels defined for notifications plugin` |
+| `isAdmin` | `({ req }) => boolean \| Promise<boolean>` | a `users` document with `role === 'admin'` | Who may manage all notification data. See [Using a different admin rule](#using-a-different-admin-rule) |
+| `webPush` | `WebPushConfig` | none | See [Web push](#web-push). Options are in [WEBPUSH.md](https://github.com/xtr-dev/payload-notifications/blob/main/WEBPUSH.md#2-plugin-configuration) |
 | `collectionOverrides` | `{ notifications?, notificationReads?, channelSubscriptions?, pushSubscriptions? }`, each `(config: CollectionConfig) => CollectionConfig` | none | See [Customizing collections](#customizing-collections) |
 | `recipientEditableFields` | `string[]` | `[]` | See [Recipient-editable fields](#recipient-editable-fields) |
 
@@ -531,8 +572,8 @@ All four have timestamps. The generated types are `Notification`, `NotificationR
 | `recipient` | relationship to `users` | |
 | `audience` | select: `user`, `broadcast` | See [Sending notifications](#sending-notifications) |
 | `channel` | select of the channel ids | |
-| `isRead` | checkbox, default `false` | Per user on broadcasts, see [Listing](#listing) |
-| `readAt` | date | |
+| `isRead` | checkbox, default `false` | Per user on broadcasts, see [A page](#a-page) |
+| `readAt` | date | Follows `isRead` |
 
 **`notification-reads`** holds the read receipts: `notification`, `user`, `readAt`, unique per notification and user. A user can read and delete their own receipts, and create one for themselves for a broadcast they can see. Only admins can update one. The [read endpoints](#marking-read-and-unread) manage these rows for you.
 
@@ -540,88 +581,39 @@ All four have timestamps. The generated types are `Notification`, `NotificationR
 
 **`push-subscriptions`** holds the browsers that receive web push. It is registered even without `webPush`, so the database schema and generated types do not depend on VAPID keys. Without `webPush.enabled` it stays empty and only admins can access it. With it, a user can create subscriptions and read, update and delete their own.
 
-Deleting a user through Payload also deletes their personal notifications, read receipts, channel subscriptions and push subscriptions, in the same transaction. Deleting a notification deletes its read receipts.
+Deleting a user through Payload also deletes their personal notifications, read receipts, channel subscriptions and push subscriptions. This happens in the delete's transaction where the database has transactions. MongoDB has them only as a replica set. Deleting a notification deletes its read receipts.
 
 ### Exports
 
 | Path | Exports |
 |---|---|
-| `@xtr-dev/payload-notifications` | `notificationsPlugin` (also the default export), the [server helpers](#server-helpers), `UnknownChannelError`, `CHANNEL_SUBSCRIPTIONS_SLUG`, and the types `NotificationsPluginOptions`, `NotificationChannel`, `NotificationAudience`, `ChannelSubscriptionState`, `ChannelSubscriptionUser`, `PushNotificationContent`, `WebPushConfig` |
+| `@xtr-dev/payload-notifications` | `notificationsPlugin` (also the default export), the [server helpers](#server-helpers) and `UnknownChannelError`. `CHANNEL_SUBSCRIPTIONS_SLUG` is the string `'channel-subscriptions'`, for querying that collection. Types: `NotificationsPluginOptions`, `NotificationChannel` (one entry of `channels`), `NotificationAudience` (`'user' \| 'broadcast'`), `ChannelSubscriptionState` (a channel with `subscribed`, as the helpers return it), `ChannelSubscriptionUser` (a user document or id, as the helpers accept it), `WebPushConfig`, `PushNotificationContent` (what `webPush.transformNotification` returns) |
 | `@xtr-dev/payload-notifications/client` | Browser code for web push: `ClientPushManager`, `usePushNotifications`, `serviceWorkerCode`, type `PushSubscriptionData` |
-| `@xtr-dev/payload-notifications/rsc` | Server code for web push: `WebPushManager` for sending pushes yourself. `createPushSubscriptionsCollection` and `createPushNotificationEndpoints` are what the plugin itself registers, so you do not call them when you use `notificationsPlugin`. Types `WebPushConfig`, `PushSubscription`, `NotificationsPluginOptions` |
+| `@xtr-dev/payload-notifications/rsc` | Server-only code for web push: `WebPushManager` for sending pushes yourself. `createPushSubscriptionsCollection` and `createPushNotificationEndpoints` are what the plugin itself registers, so you do not call them when you use `notificationsPlugin`. Types `WebPushConfig`, `NotificationsPluginOptions`, and `PushSubscription`, which is the browser's `{ endpoint, keys }` object and not the generated collection type of the same name |
 | `@xtr-dev/payload-notifications/sw.js` | The service worker file, ready to serve |
 
 ## Limits and caveats
 
-- **One auth collection.** Recipients are always documents in `users`. The access rules compare `req.user.id` and `req.user.role` without checking which collection the signed-in user comes from. If you have a second auth collection, a user in it with the same id as a `users` document, or with `role: 'admin'`, is treated as that user or as an admin. Override `access` if that applies to you.
-- **Define `users` yourself.** The clean-up on user deletion is attached to the `users` collection in your `collections` array. It is not attached to the `users` collection Payload adds when you define no auth collection, and it does not run when a user row is deleted directly in the database.
-- **No tenant scoping.** A broadcast is visible to every signed-in user.
+- **One recipient collection.** Recipients are always documents in `users`, see [Access](#access).
+- **Clean-up needs a delete through Payload.** A user's notification data is not removed when the user row is deleted directly in the database. If you rely on the `users` collection Payload adds when you define no auth collection, the clean-up is attached when Payload starts, and a dev server that reloads a changed config loses it until it is restarted.
+- **No tenant scoping.** A broadcast is visible to every user of `users`.
 - **No retention.** Notifications are kept until you delete them.
 - **`title` and `message` are not localized fields**, and channel names are plain strings.
 - **Channels are stored values.** On Postgres each channel select is an enum, so adding or removing a channel needs a migration. Removing a channel does not delete the notifications and subscriptions that use it.
 - **Filtering on `isRead` in a query** uses the stored flag, see [Unread notifications](#unread-notifications-and-the-unread-count).
-- **Web push logs to the console.** With `autoPush`, each created notification logs its push title and body through `console.log`.
 
-## Upgrade notes
+## Upgrading
 
-### 0.3.0
+This is a 0.x package: a minor version can contain breaking changes. Read [UPGRADING.md](https://github.com/xtr-dev/payload-notifications/blob/main/UPGRADING.md) before you update. It is also in the npm package.
 
-- **Breaking: fields added through `collectionOverrides.notifications` are admin-only for updates.** In 0.2.x a recipient could update any such field on their own notification unless it had its own `access.update`. From 0.3.0 recipients can update only `isRead`, `readAt` and the paths in `recipientEditableFields`, and other changes they send are dropped. To keep a field editable by recipients, list it: `recipientEditableFields: ['archived']`. A field with its own `access.update` that non-admins should pass must be listed too. No schema change.
-- **Schema:** there is a new `channel-subscriptions` collection. On Postgres and SQLite, create and run a migration, then run `payload generate:types`. No data needs backfilling, because a user without rows is subscribed to every channel.
-- **Push:** a recipient who opts out of a channel gets no default pushes for it. Nobody is opted out until an opt-out is stored.
-
-### 0.2.0
-
-- **Schema:** `notifications` gains an `audience` column and there is a new `notification-reads` collection. On Postgres and SQLite, create and run a migration (`payload migrate:create`, then `payload migrate`). Run `payload generate:types`.
-- **Stricter access:** non-admin users can no longer create notifications, read other users' notifications, or update broadcasts. Mark notifications read with `POST /api/notifications/:id/read`. To keep the 0.1 behaviour, override `access` through `collectionOverrides.notifications`.
-- **Notifications targeted through `findSubscriptions`** without a recipient are created as broadcasts, which every signed-in user can read. Pass `audience: 'user'` to make them admin-only.
-- **Push:** default pushes link to `webPush.notificationUrl` (default `/`) and set no icon, badge or actions. See [WEBPUSH.md](./WEBPUSH.md#icon-and-badge).
-- **Backfill `audience` on existing rows.** Rows created before 0.2.0 have no `audience`. A row with a recipient stays visible to that recipient. A row without a recipient is visible only to admins until it is marked as a broadcast.
-
-  Do not mark every row without a recipient as a broadcast. A broadcast is readable by every signed-in user, and rows without a recipient are not all broadcasts:
-
-  - On Postgres and SQLite, deleting a user set `recipient` to null on that user's personal notifications.
-  - Notifications delivered through a custom `findSubscriptions` or a custom recipient field were created without a `recipient`.
-
-  Keep those rows private by default and promote only the ones you have checked:
-
-  ```sql
-  -- 1. Personal notifications.
-  UPDATE notifications SET audience = 'user' WHERE recipient_id IS NOT NULL AND audience IS NULL;
-
-  -- 2. List the rows without a recipient and decide which ones were meant for everyone.
-  SELECT id, title, created_at FROM notifications
-  WHERE recipient_id IS NULL AND audience IS NULL ORDER BY created_at;
-
-  -- 3. Keep all of them admin-only.
-  UPDATE notifications SET audience = 'user' WHERE recipient_id IS NULL AND audience IS NULL;
-
-  -- 4. Make the ones you confirmed in step 2 broadcasts.
-  UPDATE notifications SET audience = 'broadcast' WHERE id IN (/* ids from step 2 */);
-  ```
-
-  On MongoDB:
-
-  ```js
-  db.notifications.updateMany({ recipient: { $ne: null }, audience: null }, { $set: { audience: 'user' } })
-  db.notifications.find({ recipient: null, audience: null }, { title: 1, createdAt: 1 })
-  db.notifications.updateMany({ recipient: null, audience: null }, { $set: { audience: 'user' } })
-  db.notifications.updateMany({ _id: { $in: [/* ids you confirmed */] } }, { $set: { audience: 'broadcast' } })
-  ```
-
-  If you already ran the backfill from an earlier version of these notes, which marked every row without a recipient as a broadcast, review the broadcasts created before your upgrade and set `audience = 'user'` on the ones that were not meant for everyone.
-
-### 0.1.0
-
-- `push-subscriptions` is always registered. On Postgres and SQLite, if you never enabled web push, migrate to create its tables. It is admin-only while web push is disabled.
-- Non-admin users may only update `isRead` and `readAt` of their own notifications.
+If you upgraded to 0.2.0 or 0.3.0 and ran the `audience` backfill their README gave (`UPDATE notifications SET audience = 'broadcast' WHERE recipient_id IS NULL ...`), every notification without a recipient became readable by all users, including the personal notifications of deleted users. [The 0.2.0 notes](https://github.com/xtr-dev/payload-notifications/blob/main/UPGRADING.md#020) say how to review them.
 
 ## Development
 
 ```bash
 pnpm install
 pnpm dev        # Next.js and Payload dev app on SQLite, see dev/README.md
-pnpm test:int   # vitest: dev/int.spec.ts and src/**/*.spec.ts
+pnpm test:int   # vitest: dev/*int.spec.ts and src/**/*.spec.ts
 pnpm lint
 ```
 

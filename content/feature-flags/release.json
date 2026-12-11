@@ -1,6 +1,11 @@
 {
-  "tag": "v0.3.0",
-  "version": "0.3.0",
-  "published": "2026-11-27T13:06:03Z",
-  "docs": []
+  "tag": "v0.4.0",
+  "version": "0.4.0",
+  "published": "2026-12-11T15:57:57Z",
+  "docs": [
+    "docs/client-hooks.md",
+    "docs/custom-cache.md",
+    "docs/evaluating-flags-yourself.md",
+    "UPGRADING.md"
+  ]
 }

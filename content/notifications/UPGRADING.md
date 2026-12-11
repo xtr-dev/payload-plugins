@@ -1,0 +1,73 @@
+# Upgrading @xtr-dev/payload-notifications
+
+What to do when you update the package, newest version first. This is a 0.x package, so a minor version can contain breaking changes. The full list of changes per release is in [CHANGELOG.md](https://github.com/xtr-dev/payload-notifications/blob/main/CHANGELOG.md).
+
+On Postgres and SQLite, a release marked **Schema** needs a migration: `payload migrate:create`, then `payload migrate`. MongoDB needs none.
+
+## Unreleased (after 0.3.1)
+
+No schema change.
+
+- **Users of other auth collections are refused.** Before, the access rules compared only the id and `role` of the signed-in user, so a user of a second auth collection could read broadcasts, was treated as the `users` document with the same id, and was an admin with `role: 'admin'`. Such a user now gets 403 from the four collections and the plugin's endpoints. If your admins live in another auth collection, set [`isAdmin`](https://github.com/xtr-dev/payload-notifications/blob/main/README.md#using-a-different-admin-rule), for example `isAdmin: ({ req }) => req.user?.collection === 'admins'`.
+- **New option `isAdmin`.** If you worked around the fixed `role === 'admin'` check with `collectionOverrides`, you can replace the overrides with it. Without the option nothing changes for `users` documents.
+- **`readAt` follows `isRead`** on every write that sets `isRead`, not only through the read endpoints.
+- **Push logging.** The automatic push no longer writes to the console. It logs through `payload.logger`: progress at `debug`, failed sends at `warn`, and never the title or body.
+- **Clean-up with Payload's default `users` collection.** The plugin wraps `onInit` to attach the user-delete clean-up there. Your own `onInit` runs first.
+
+## 0.3.0
+
+- **Breaking: fields added through `collectionOverrides.notifications` are admin-only for updates.** In 0.2.x a recipient could update any such field on their own notification unless it had its own `access.update`. From 0.3.0 recipients can update only `isRead`, `readAt` and the paths in `recipientEditableFields`, and other changes they send are dropped. To keep a field editable by recipients, list it: `recipientEditableFields: ['archived']`. A field with its own `access.update` that non-admins should pass must be listed too. No schema change.
+- **Schema:** there is a new `channel-subscriptions` collection. On Postgres and SQLite, create and run a migration, then run `payload generate:types`. No data needs backfilling, because a user without rows is subscribed to every channel.
+- **Push:** a recipient who opts out of a channel gets no default pushes for it. Nobody is opted out until an opt-out is stored.
+
+## 0.2.0
+
+- **Schema:** `notifications` gains an `audience` column and there is a new `notification-reads` collection. On Postgres and SQLite, create and run a migration (`payload migrate:create`, then `payload migrate`). Run `payload generate:types`.
+- **Stricter access:** non-admin users can no longer create notifications, read other users' notifications, or update broadcasts. Mark notifications read with `POST /api/notifications/:id/read`. To keep the 0.1 behaviour, override `access` through `collectionOverrides.notifications`.
+- **Notifications targeted through `findSubscriptions`** without a recipient are created as broadcasts, which every signed-in user can read. Pass `audience: 'user'` to make them admin-only.
+- **Push:** default pushes link to `webPush.notificationUrl` (default `/`) and set no icon, badge or actions. See [WEBPUSH.md](https://github.com/xtr-dev/payload-notifications/blob/main/WEBPUSH.md#icon-and-badge).
+- **Backfill `audience` on existing rows.** Rows created before 0.2.0 have no `audience`. A row with a recipient stays visible to that recipient. A row without a recipient is visible only to admins until it is marked as a broadcast.
+
+  Do not mark every row without a recipient as a broadcast. A broadcast is readable by every signed-in user, and rows without a recipient are not all broadcasts:
+
+  - On Postgres and SQLite, deleting a user set `recipient` to null on that user's personal notifications.
+  - Notifications delivered through a custom `findSubscriptions` or a custom recipient field were created without a `recipient`.
+
+  Keep those rows private by default and promote only the ones you have checked:
+
+  ```sql
+  -- 1. Personal notifications.
+  UPDATE notifications SET audience = 'user' WHERE recipient_id IS NOT NULL AND audience IS NULL;
+
+  -- 2. List the rows without a recipient and decide which ones were meant for everyone.
+  SELECT id, title, created_at FROM notifications
+  WHERE recipient_id IS NULL AND audience IS NULL ORDER BY created_at;
+
+  -- 3. Keep all of them admin-only.
+  UPDATE notifications SET audience = 'user' WHERE recipient_id IS NULL AND audience IS NULL;
+
+  -- 4. Make the ones you confirmed in step 2 broadcasts.
+  UPDATE notifications SET audience = 'broadcast' WHERE id IN (/* ids from step 2 */);
+  ```
+
+  On MongoDB:
+
+  ```js
+  db.notifications.updateMany({ recipient: { $ne: null }, audience: null }, { $set: { audience: 'user' } })
+  db.notifications.find({ recipient: null, audience: null }, { title: 1, createdAt: 1 })
+  db.notifications.updateMany({ recipient: null, audience: null }, { $set: { audience: 'user' } })
+  db.notifications.updateMany({ _id: { $in: [/* ids you confirmed */] } }, { $set: { audience: 'broadcast' } })
+  ```
+
+  **If you ran the old backfill.** The README of versions 0.2.0 to 0.3.0 gave this statement:
+
+  ```sql
+  UPDATE notifications SET audience = 'broadcast' WHERE recipient_id IS NULL AND audience IS NULL;
+  ```
+
+  It turned every row without a recipient into a broadcast, including the personal notifications of deleted users. Review the broadcasts created before your upgrade to 0.2.0 and set `audience = 'user'` on the ones that were not meant for everyone.
+
+## 0.1.0 (from 0.0.x)
+
+- `push-subscriptions` is always registered. On Postgres and SQLite, if you never enabled web push, migrate to create its tables. It is admin-only while web push is disabled.
+- Non-admin users may only update `isRead` and `readAt` of their own notifications.
