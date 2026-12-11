@@ -72,6 +72,16 @@ function render(md, ctx) {
         if (!langs.includes(name)) return false // falls back to marked's plain <pre><code>
         return highlighter.codeToHtml(text, { lang: name, theme: 'github-dark-default' })
       },
+      // GitHub alerts: a blockquote whose first line is [!NOTE], [!TIP], [!IMPORTANT], [!WARNING]
+      // or [!CAUTION] becomes a coloured callout titled with that word, as GitHub shows it.
+      blockquote({ tokens }) {
+        const body = this.parser.parse(tokens)
+        const m = body.match(/^<p>\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/)
+        if (!m) return `<blockquote>\n${body}</blockquote>\n`
+        const kind = m[1].toLowerCase()
+        const rest = ('<p>' + body.slice(m[0].length)).replace(/^<p><\/p>\s*/, '')
+        return `<div class="alert alert-${kind}"><p class="alert-title">${kind[0].toUpperCase() + kind.slice(1)}</p>\n${rest}</div>\n`
+      },
       heading({ tokens, depth, text }) {
         const inner = this.parser.parseInline(tokens)
         const id = slug(text)
@@ -201,5 +211,23 @@ await writeFile(
 <p class="intro">Plugins for <a href="https://payloadcms.com">Payload 3</a> that I use in my own products. Each manual here is the documentation of the version currently on npm, rebuilt whenever a plugin is released.</p>
 <div class="cards">${cards}</div>`,
   }),
+)
+// status.json records, per plugin, the release and the git ref the published docs were built from,
+// so anyone can check whether the site is in step with a plugin repo.
+await writeFile(
+  join(dist, 'status.json'),
+  JSON.stringify(
+    {
+      built: new Date().toISOString(),
+      plugins: Object.fromEntries(
+        overview.map(({ plugin, release }) => [
+          plugin.slug,
+          { repo: plugin.repo, tag: release.tag, version: release.version, ref: release.ref ?? release.tag, docsFrom: (release.ref ?? release.tag) === release.tag ? 'release' : 'main' },
+        ]),
+      ),
+    },
+    null,
+    2,
+  ) + '\n',
 )
 console.log(`built ${overview.length} plugins into dist/`)

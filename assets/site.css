@@ -83,3 +83,10 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0; }
   .side { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
   .side .toc { display: none; }
 }
+
+/* GitHub alert callouts ([!NOTE] etc.), coloured per kind like GitHub's own. */
+.alert { margin: 18px 0; padding: 10px 16px; border-left: 3px solid var(--a); border-radius: 0 6px 6px 0; background: color-mix(in srgb, var(--a) 10%, transparent); }
+.alert > :last-child { margin-bottom: 0; }
+.alert-title { margin: 0 0 4px; font-weight: 600; color: var(--a); }
+.alert-note { --a: #3b82f6; } .alert-tip { --a: #22c55e; } .alert-important { --a: #b06cff; }
+.alert-warning { --a: #ffb020; } .alert-caution { --a: #ff4d6d; }
