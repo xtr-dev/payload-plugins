@@ -1,11 +1,22 @@
-# @xtr-dev/payload-mailing
+# Payload Mailing
 
-[![npm version](https://img.shields.io/npm/v/@xtr-dev/payload-mailing.svg)](https://www.npmjs.com/package/@xtr-dev/payload-mailing)
+<p align="center">
+  <img src="https://raw.githubusercontent.com/xtr-dev/payload-mailing/main/.github/assets/logo.svg" width="96" height="96" alt="">
+</p>
+<p align="center">
+  <a href="https://www.npmjs.com/package/@xtr-dev/payload-mailing"><img src="https://img.shields.io/npm/v/@xtr-dev/payload-mailing?style=flat" alt="npm version"></a>
+  <a href="https://github.com/xtr-dev/payload-mailing/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/xtr-dev/payload-mailing/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status on main"></a>
+  <a href="https://payloadcms.com"><img src="https://img.shields.io/npm/dependency-version/@xtr-dev/payload-mailing/peer/payload?style=flat" alt="Supported Payload versions"></a>
+  <a href="https://github.com/xtr-dev/payload-mailing/blob/main/LICENSE"><img src="https://img.shields.io/npm/l/@xtr-dev/payload-mailing?style=flat" alt="Licence"></a>
+  <a href="https://xtr-dev.github.io/payload-plugins/mailing/"><img src="https://img.shields.io/badge/docs-xtr--dev.github.io-informational?style=flat" alt="Documentation"></a>
+</p>
 
 A PayloadCMS plugin for transactional email. Editors write email templates in
 the admin panel, your code sends them with one function call, and every email
 is stored in a collection with its status, so you can see what was sent, what
 failed and why.
+
+<p align="center"><img src="https://raw.githubusercontent.com/xtr-dev/payload-mailing/main/.github/assets/screenshots/emails-list.png" width="820" alt="The Emails list in the Payload admin panel, with one failed email, one pending email scheduled for later and four sent emails, each with its recipient and send time."></p>
 
 It sits on top of the [email adapter](https://payloadcms.com/docs/email/overview)
 you already configured for Payload and adds:
@@ -300,12 +311,16 @@ A template has a **Name**, a unique **Slug** that your code refers to, a
 **Subject**, rich-text **Content** that becomes an HTML body and a plain-text
 body, and an optional list of declared **Variables**.
 
+<p align="center"><img src="https://raw.githubusercontent.com/xtr-dev/payload-mailing/main/.github/assets/screenshots/template-editor.png" width="820" alt="A template in the admin panel: Name, Slug, a Subject containing {{siteName}} and {{firstName}}, and rich-text Content with a heading, a list and variables."></p>
+
 Write variables as `{{ name }}` in the subject, the content and link URLs.
 With LiquidJS, nested values (`{{ user.name }}`), `{% if %}`, `{% for %}` and
 filters work too. A variable that was not passed renders as an empty string,
 unless the template lists it under **Variables** as **Required**. Then
 `sendEmail` throws. Saving a template does not check its syntax. With
 `strictTemplates: true` the preview shows the error.
+
+<p align="center"><img src="https://raw.githubusercontent.com/xtr-dev/payload-mailing/main/.github/assets/screenshots/template-preview.png" width="820" alt="The preview below the template form: the subject and HTML body rendered with the sample variables, inside a layout with a coloured header."></p>
 
 What happens to a variable's value depends on where it lands:
 
@@ -523,6 +538,10 @@ Without the spread the hook that queues the send job is gone, and emails stay
 [The `collections` option](https://github.com/xtr-dev/payload-mailing/blob/main/docs/reference.md#the-collections-option)
 has a full example, with a hook that reports failed emails.
 
+Do not set `versions.drafts` on the emails collection: the app then fails to
+start, for the reason given under [Limits](#limits). `versions` without
+drafts works.
+
 To react to a send or a failure, add your own `afterChange` hook to the
 emails collection that way. It runs when an email becomes `sent`, goes back
 to `pending` after a failed attempt, or becomes `failed` after its last
@@ -548,6 +567,12 @@ change is rolled back. It does not run when an email is claimed (`pending` to
 - **Images uploaded in the editor are left out of the email, and attachments
   are not stored.** The [recipes](https://github.com/xtr-dev/payload-mailing/blob/main/docs/recipes.md)
   show a logo in a layout and attachments added in `beforeSend`.
+- **The emails collection cannot have drafts.** With `versions.drafts` on
+  it, set through `collections.emails` or by another plugin, the app throws
+  at startup. The claim described under [Delivery guarantees](#delivery-guarantees)
+  is written straight to the database, and with drafts Payload updates a
+  document from its latest version, so the next update would undo the claim
+  and the email could be sent twice. `versions` without drafts works.
 - **Nothing in the admin panel resends an email.** Staff with `emails.update`
   can set a `failed` email back to `pending`, which queues it again.
 
@@ -579,6 +604,7 @@ has all of them, every export of the package, and the less common
 | An email stays `pending`. | No job runner is running the email's queue. Check that `jobs.autoRun` names the same queue as the plugin option `queue`, that the server stays running and has handled an admin or API request since it started, and that `scheduledAt` is not in the future. An email with an `error` and a recent `lastAttemptAt` is waiting for its retry. If you override `hooks` on the emails collection, spread `Emails.hooks`. |
 | An email is `sent` but nothing arrived. | Without an `email` adapter in the Payload config, Payload only logs the email. Look for `No email adapter provided` in the server log. |
 | An email stays `processing`. | The process stopped during the send. Add the route from [Recommended production setup](#recommended-production-setup). |
+| The app does not start: `the emails collection "emails" has drafts enabled`. | `versions.drafts` is set on the emails collection, which the plugin does not support. Remove it from `collections.emails`, or from the plugin that adds it. See [Limits](#limits). |
 | The preview is missing from the template form. | Run `payload generate:importmap` and restart the app. |
 | The email contains a literal `{{ name }}` or `{% if %}`. | The template has a syntax error and `strictTemplates` is off. The server log has the error. |
 

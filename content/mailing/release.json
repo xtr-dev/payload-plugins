@@ -1,8 +1,8 @@
 {
-  "tag": "v0.10.0",
-  "ref": "v0.10.0",
-  "version": "0.10.0",
-  "published": "2026-12-11T16:40:26Z",
+  "tag": "v0.10.1",
+  "ref": "v0.10.1",
+  "version": "0.10.1",
+  "published": "2026-12-11T21:11:07Z",
   "docs": [
     "docs/collections.md",
     "docs/recipes.md",
