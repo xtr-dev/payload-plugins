@@ -53,7 +53,7 @@ jobs:
       - if: steps.commit.outputs.changed == 'true' || github.event_name != 'schedule'
         run: npm run build
       - if: steps.commit.outputs.changed == 'true' || github.event_name != 'schedule'
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v4
         with:
           path: dist
       - if: steps.commit.outputs.changed == 'true' || github.event_name != 'schedule'
