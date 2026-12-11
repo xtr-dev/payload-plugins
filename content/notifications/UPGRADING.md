@@ -4,13 +4,21 @@ What to do when you update the package, newest version first. This is a 0.x pack
 
 On Postgres and SQLite, a release marked **Schema** needs a migration: `payload migrate:create`, then `payload migrate`. MongoDB needs none.
 
-## Unreleased (after 0.3.1)
+## 0.4.1
+
+No schema change.
+
+- **Deleting a broadcast that has read receipts works on SQLite and Postgres.** Up to 0.4.0 the delete failed there with a NOT NULL error on `notification_reads.notification_id`: by id it threw, and a bulk delete listed the broadcast in `errors` on SQLite and failed as a whole on Postgres. The receipts are now deleted before the notification, in the same transaction, by a `beforeDelete` hook that runs after any `beforeDelete` hooks you add through `collectionOverrides.notifications`. If you delete the receipts yourself first, as the README of 0.4.0 told you to, you can remove that step. Leaving it in does no harm. MongoDB was not affected.
+- **A user or notification is not deleted when its clean-up fails.** If one of the documents that are deleted along with it cannot be deleted, for example because a `beforeDelete` hook of yours on `notification-reads` throws, the delete now fails with an error that names the collection. Before, the failure was ignored, which on MongoDB left that document behind.
+
+## 0.4.0
 
 No schema change.
 
 - **Users of other auth collections are refused.** Before, the access rules compared only the id and `role` of the signed-in user, so a user of a second auth collection could read broadcasts, was treated as the `users` document with the same id, and was an admin with `role: 'admin'`. Such a user now gets 403 from the four collections and the plugin's endpoints. If your admins live in another auth collection, set [`isAdmin`](https://github.com/xtr-dev/payload-notifications/blob/main/README.md#using-a-different-admin-rule), for example `isAdmin: ({ req }) => req.user?.collection === 'admins'`.
 - **New option `isAdmin`.** If you worked around the fixed `role === 'admin'` check with `collectionOverrides`, you can replace the overrides with it. Without the option nothing changes for `users` documents.
 - **`readAt` follows `isRead`** on every write that sets `isRead`, not only through the read endpoints.
+- **Web push with channels on Postgres and MongoDB.** The default delivery (automatic pushes and `WebPushManager.sendToRecipient`) of a push with a `channel` failed on Postgres, and on MongoDB skipped browsers that subscribed without choosing channels. Both are delivered from 0.4.0. A recipient with more than 10 active push subscriptions is pushed on all of them, where earlier versions stopped at 10.
 - **Push logging.** The automatic push no longer writes to the console. It logs through `payload.logger`: progress at `debug`, failed sends at `warn`, and never the title or body.
 - **Clean-up with Payload's default `users` collection.** The plugin wraps `onInit` to attach the user-delete clean-up there. Your own `onInit` runs first.
 

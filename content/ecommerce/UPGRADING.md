@@ -1,0 +1,72 @@
+# Upgrading
+
+Notes for upgrading `@xtr-dev/payload-ecommerce`, newest first. They cover what you have to change or check. The full list of changes per version is in [CHANGELOG.md](CHANGELOG.md).
+
+After every upgrade on Postgres or SQLite, create and run a migration (`payload migrate:create`, `payload migrate`) if you manage the schema with migrations, and run `payload generate:types`.
+
+## 0.4.0
+
+- **Carts have a `checkoutClaimedAt` field**, which is a new column (`checkout_claimed_at`) on Postgres and SQLite. If you manage the schema with migrations, create and run one (`payload migrate:create`, `payload migrate`) before the new version serves requests: without the column every read and write of a cart fails with the database's error. With `push` (the default in development) the column is added at startup. MongoDB needs nothing. Run `payload generate:types` as well. Existing carts need no change.
+- **`createOrderFromCart` claims the cart, so a second call for the same cart creates no second order.** Until 0.3.2 two simultaneous calls each created an order and each took stock. Now the second call throws an `OrderRejectedError` with `{ type: 'cart', reason: 'checkout_in_progress' }`, or `{ type: 'cart', reason: 'already_ordered' }` once the first call has made the order. What to check:
+  - A call for a cart that was ordered less than 15 minutes ago and has no new lines throws `already_ordered`. Until 0.3.2 it threw the plain error `Cart is empty or not found`.
+  - `OrderRejection` has this fifth kind, so TypeScript code that handles every kind has to handle `cart`. In a checkout route, answer both reasons like a repeated request, for example with status 409.
+  - If you added your own guard against double submits, such as the `checkout-locks` collection of an earlier README, you can remove it. It does no harm if it stays.
+  - `addToCart`, `updateCartItem`, `removeFromCart` and other saves of a cart's lines throw the same error with `checkout_in_progress` while an order is being made from that cart.
+  - A checkout that stops between the claim and the order (the process dies) holds its cart for 15 minutes.
+  - See [Double submits and a failed cart update](docs/helpers.md#double-submits-and-a-failed-cart-update).
+- **`createOrderFromCart` returns the order when emptying the cart fails afterwards.** Until 0.3.2 it threw the error of the cart update, and the caller never received the order that existed. The failure is now logged with `payload.logger.error`, and the cart keeps its lines until you empty it with `clearCart`. Inside a transaction of your own `req` the error is still thrown, because Payload rolls that transaction back and the order with it.
+- **A cart line for a product that does not exist is refused** with `{ type: 'line', reason: 'product_unavailable' }`. Until 0.3.2 `addToCart` with such an id failed with a database error on Postgres and SQLite and the cart lost its lines, and on MongoDB the line was stored. `createOrderFromCart` rejects a cart whose product was deleted with the same reason instead of the plain error `Product not found: <id>`.
+- The plugin depends on [`@xtr-dev/payload-tx`](https://github.com/xtr-dev/payload-tx), which your package manager installs with it.
+- When Payload starts on a database without transactions (SQLite by default, MongoDB without a replica set in the connection URL), the plugin logs one warning. Set `PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING=true` if you run that way on purpose. See [Database support](README.md#database-support).
+- **A cart or order line with a variant name the product does not have is refused.** Until 0.3.2 such a line was priced at the product's price and took the product's stock. The name has to match a variant's `name` exactly, and a product without variants accepts no variant name. A line without a variant is still accepted. See [Lines that are refused](docs/order-rejections.md#lines-that-are-refused).
+- **A product that is not `active` cannot be added to a cart**, and `createOrderFromCart` refuses a cart that holds one. Carts stored before the upgrade keep their lines and can still be changed; the refusal comes at checkout. Creating an order directly (Local API, admin panel) does not check the status.
+- **`createOrderFromCart` rejects an `orderData.subtotal` that is not the subtotal of the cart's lines.** Until 0.3.2 the value replaced the computed subtotal and was charged. Now the lines are priced from the products, both amounts are rounded with `roundMoney`, and a difference throws an `OrderRejectedError` with `{ type: 'amount', reason: 'subtotal_mismatch', expected, received }`, reported on `subtotal`. The usual cause is passing `cart.subtotal`, which is out of date when a price changed after the cart was last saved. Remove `subtotal` from `orderData`; the stored subtotal is always the computed one. `OrderRejection` has this fourth kind, so TypeScript code that treats every rejection that is not `stock` or `line` as a coupon rejection has to handle `amount`.
+- **A `discount` larger than the subtotal is lowered to the subtotal**, on orders made with `createOrderFromCart` and on orders created or updated through the Local API, REST or the admin panel. Until 0.3.2 it was stored as given and took the order's tax and shipping off the total as well. A coupon's discount was already bounded this way. A negative discount is refused as before.
+- `orderData.tax`, `shipping`, `status` and `paymentStatus` are still stored as your server code passes them. They must never be copied from a request. See [Security](README.md#security).
+- **The order helpers return customer-facing fields only.** `createOrderFromCart`, `getOrder`, `getOrderByToken`, `getUserOrders` and `updateOrderStatus` returned the order with its relationships populated two levels deep: the whole user document, the whole coupon document and whole products with their stock. They now return an `OrderResult`:
+  - `order.user` and `order.coupon` are ids. Code that read `order.user.email` or `order.coupon.code` has to load that document, or use `order.customerEmail`.
+  - `order.items[].product` is `{ id, title, slug, sku, images }`, and each image is `{ id, url, thumbnailURL, filename, mimeType, width, height, alt, sizes }`. Code that read `product.price`, `product.variants` or `product.inventory` from an order has to load the product. The price the customer paid is `items[].price`.
+  - The TypeScript result type changed with it, from your `Order` type to `OrderResult<Order>`, so these reads fail to compile.
+
+  To get the documents as before, read the order yourself in server code and keep the result on the server:
+
+  ```typescript
+  const order = await payload.findByID({ collection: 'orders', id: orderId, depth: 2 })
+  ```
+
+- `updateCartItem`, `removeFromCart`, `clearCart` and `createOrderFromCart` take an optional `owner` (`{ userId }` or `{ sessionId }`) and refuse a cart that belongs to someone else. Nothing changes when it is not passed.
+- **`addToCart` and other cart writes can throw `OrderRejectedError`**, and `OrderRejection` has a third kind, `{ type: 'line', reason: 'unknown_variant' | 'product_unavailable' }`. TypeScript code that treats every rejection that is not `stock` as a coupon rejection stops compiling until it handles `line`.
+
+## 0.3.0
+
+- **`createOrderFromCart` reads the order's fields from `orderData` only.** 0.2.0 and earlier also read `shippingAddress`, `billingAddress`, `paymentMethod` and `notes` next to `cartId`. Move them into `orderData`. A call without `orderData.shippingAddress` throws `Shipping address is required: pass it as orderData.shippingAddress`.
+- **A coupon with status `expired` is refused with `Coupon has expired`.** 0.2.0 said `Coupon is not active`. Match on `reason` (`expired`) instead of the text.
+- **Orders have an `accessToken` field**, which is a new column on Postgres and SQLite. Orders created before the upgrade have no token and are never returned by `getOrderByToken`. An update through the Local API cannot set the field, so to give old orders a token, write it through the database adapter, which runs no hooks:
+
+  ```typescript
+  import { randomBytes } from 'crypto'
+
+  const { docs } = await payload.find({ collection: 'orders', depth: 0, pagination: false })
+
+  for (const order of docs) {
+    if (!order.accessToken) {
+      await payload.db.updateOne({
+        collection: 'orders',
+        data: { accessToken: randomBytes(32).toString('base64url') },
+        where: { id: { equals: order.id } },
+      })
+    }
+  }
+  ```
+
+- An order that is refused for stock or coupon carries its cause as data. See [When an order is rejected](README.md#when-an-order-is-rejected).
+
+## 0.2.0
+
+- **`useEcommerce` is renamed to `getEcommerce`.** The old name still works and is deprecated. It is not a React hook, and the `use` prefix makes the `react-hooks/rules-of-hooks` lint rule reject calls from server actions and route handlers.
+- **The helpers return your generated document types** instead of untyped documents. Code that cast the results may no longer need to, and code that relied on `any` may show type errors. See [Typed results](docs/helpers.md#typed-results).
+- **A coupon refusal has a `reason`**, and a coupon with a `customerLimit` is refused for an order without a user (`customer_required`).
+
+## 0.1.0
+
+0.1.0 changed access rules, totals, stock handling, coupons and cart expiry. See the [0.1.0 section of the changelog](CHANGELOG.md).

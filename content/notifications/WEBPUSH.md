@@ -114,7 +114,9 @@ new ClientPushManager(vapidPublicKey, {
 
 ## 4. Subscribing in the browser
 
-Users must be signed in to subscribe; a subscription belongs to the user that created it.
+Users must be signed in to subscribe. A subscription belongs to the user that created it, and there is one per browser.
+
+The channel ids passed to `usePushNotifications` or `subscribe` are stored in the `channels` of that browser's subscription. A subscription with channels receives only those, and one without receives every channel. This is separate from the user's channel opt-out in the [main README](./README.md#channel-subscriptions), which applies to all of the user's browsers and is checked first.
 
 ```tsx
 'use client'
@@ -171,3 +173,13 @@ Registered only when `webPush.enabled` is true. There is no HTTP endpoint for se
 | `POST /api/push-notifications/unsubscribe` | required | `{ endpoint }`; marks the user's own matching subscription inactive |
 | `GET /api/push-notifications/vapid-public-key` | none | answers `{ publicKey }` |
 | `POST /api/push-notifications/track` | required | `{ action, notificationId?, timestamp? }`; validated and logged, 400 on invalid input |
+
+## Exports
+
+| Path | Exports |
+|------|---------|
+| `@xtr-dev/payload-notifications/client` | Browser code: `ClientPushManager`, the React hook `usePushNotifications`, `serviceWorkerCode` and the type `PushSubscriptionData` |
+| `@xtr-dev/payload-notifications/rsc` | Server-only code. Despite the name it contains no React components. `WebPushManager` sends pushes from your own code. `createPushSubscriptionsCollection` and `createPushNotificationEndpoints` are what the plugin itself registers, so you do not call them when you use `notificationsPlugin`. Types: `WebPushConfig`, `NotificationsPluginOptions`, and `PushSubscription`, which is the browser's `{ endpoint, keys }` object and not the generated collection type of the same name |
+| `@xtr-dev/payload-notifications/sw.js` | The service worker file, ready to serve |
+
+The main entry exports the types `WebPushConfig` and `PushNotificationContent` (what `transformNotification` returns).

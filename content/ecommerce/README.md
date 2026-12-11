@@ -1,615 +1,517 @@
 # Payload eCommerce
 
-> Products, carts, orders and coupons for PayloadCMS 3.x, with server-side helpers
-
 [![npm version](https://img.shields.io/npm/v/@xtr-dev/payload-ecommerce.svg)](https://www.npmjs.com/package/@xtr-dev/payload-ecommerce)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-**v0.x** — minor versions may contain breaking changes until 1.0.
+A [Payload CMS](https://payloadcms.com) 3 plugin that adds five collections (products, categories, carts, orders, coupons) and server-side helpers for carts, checkout, coupons and stock.
 
-## Features
+It is for developers who build their own storefront and payment integration on Payload and want the data model and the order bookkeeping done. Prices and totals are computed on the server, stock is checked and taken when an order is created, coupons are validated and counted, and stock and coupon use are released when an order is cancelled or refunded.
 
-- 🛍️ **Products** - Variants, categories, SKUs, generated slugs and optional stock tracking
-- 🛒 **Carts** - For users or guest sessions, with a 30-day sliding expiry and a cleanup helper / optional jobs task
-- 📦 **Orders** - Status and payment status fields, totals computed by the plugin, stock and coupon use restored on cancel or refund
-- 🏷️ **Coupons** - Percentage, fixed amount and free shipping, validated and applied when the order is created
-- 📊 **Inventory** - Stock checked before an order is created and reduced atomically, so concurrent orders cannot oversell
-- 💰 **Tax** - A `calculateTax` hook you implement (fixed rate, per region, or a call to a tax service)
-- 🔧 **Helpers** - `getEcommerce(payload)` for carts, orders, coupons and products on the server
+It does not take payments, send emails or calculate shipping rates. It ships no custom cart or checkout endpoints and no React hooks or components: the collections keep Payload's standard REST and GraphQL API, and you write the routes that call the helpers. There is one currency and no tax-inclusive price mode. Payload's own `@payloadcms/plugin-ecommerce` does include payment adapters and React hooks; see [the comparison](#compared-with-payloadcmsplugin-ecommerce).
 
-Not included: payment processing, emails and shipping rates. Payments are shown in the demo app with [@xtr-dev/payload-billing](https://github.com/xtr-dev/payload-billing); see [Not included](#not-included).
+```typescript
+import config from '@payload-config'
+import { getEcommerce } from '@xtr-dev/payload-ecommerce'
+import { getPayload } from 'payload'
 
-## Quick Start
+const payload = await getPayload({ config }) // your Payload instance, in server code
+const ecommerce = getEcommerce(payload)
 
-### Installation
+const cart = await ecommerce.cart.addToCart({
+  sessionId, // a random id you keep in a cookie for a guest
+  productId, // the id of a document in the plugin's products collection
+  quantity: 2,
+  variant: 'Large', // the name of one of the product's variants
+})
+const order = await ecommerce.orders.createOrderFromCart({
+  cartId: cart.id,
+  orderData: {
+    shippingAddress, // { firstName, lastName, address1, city, country }
+    shipping: 5, // the amount you calculated, in the same unit as your prices
+  },
+})
+// order.total is computed by the plugin. The stock of the product, or of the variant
+// when it has a stock number of its own, is reduced by 2.
+```
+
+**v0.x**: minor versions may contain breaking changes until 1.0. See [UPGRADING.md](https://github.com/xtr-dev/payload-ecommerce/blob/main/UPGRADING.md) and the [changelog](https://github.com/xtr-dev/payload-ecommerce/blob/main/CHANGELOG.md).
+
+## Contents
+
+- Setup: [Requirements](#requirements) · [Quick start](#quick-start) · [Concepts](#concepts) · [Helpers](#helpers) · [Security](#security)
+- Tasks: [Checkout](#checkout) · [Connecting payments](#connecting-payments) · [Guest checkout and order links](#guest-checkout-and-order-links) · [Showing products](#showing-products) · [Coupons](#coupons)
+- Reference: [Access control](#access-control) · [Options](#options) · [Prices, tax and totals](#prices-tax-and-totals) · [Stock](#stock) · [When an order is rejected](#when-an-order-is-rejected) · [Database support](#database-support) · [Limits and what is not included](#limits-and-what-is-not-included)
+- Other pages: [collections and fields](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/collections.md) · [helpers, options and exports](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md) · [order rejections](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md) · [database details](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md)
+
+## Requirements
+
+| Requirement | Details |
+| --- | --- |
+| Payload | `^3.37.0` (the only peer dependency). Developed on 3.94. CI runs the tests on 3.37.0 and 3.94.2. One optional feature, a `schedule` for the [`cartCleanupTask` option](#options), needs 3.49.0 or later |
+| Node.js | `^18.20.2` or `>=20.9.0`. The package is ESM only |
+| Database | `@payloadcms/db-postgres`, `@payloadcms/db-mongodb` or `@payloadcms/db-sqlite`. They differ in what happens when creating or cancelling an order fails partway. See [Database support](#database-support) |
+| Your Payload config | An auth collection for the customers who sign in (`users` by default), an upload collection for product images (`media` by default) and an `editor`, because the product description is a rich text field. Without the upload collection or the editor the config fails to build (`InvalidFieldRelationship`, `MissingEditorProp`) |
+
+The plugin has no React code and no admin components, so it needs no particular Next.js or React version and no `generate:importmap` run. It reads no environment variables. Its dependency `@xtr-dev/payload-tx` reads one, which silences a startup warning (see [Database support](#database-support)).
+
+## Quick start
+
+### 1. Install
 
 ```bash
 pnpm add @xtr-dev/payload-ecommerce
 ```
 
-Requires `payload` `^3.37.0`. The plugin is developed and tested on Payload 3.94 (Next.js 16), and CI also runs the tests on 3.37, with SQLite, MongoDB and Postgres.
+### 2. Add the plugin and say who the shop admin is
 
-### Add to Payload Config
+A shop admin is a user who may manage products, coupons and every order and cart. The plugin's collections are [closed to everyone else](#access-control) apart from what a customer needs, so you have to say who the shop admins are. This config keeps customers and shop admins in one `users` collection and tells them apart with a `role` field:
 
 ```typescript
+// payload.config.ts
+import type { CollectionConfig, PayloadRequest } from 'payload'
 import { payloadEcommerce } from '@xtr-dev/payload-ecommerce'
+import { buildConfig } from 'payload'
+
+const isShopAdmin = ({ req }: { req: PayloadRequest }) => req.user?.role === 'admin'
+
+const Users: CollectionConfig = {
+  slug: 'users',
+  auth: true,
+  // Customers sign in to this collection too, and must not get into the admin panel.
+  access: { admin: isShopAdmin },
+  fields: [
+    {
+      name: 'role', type: 'select', options: ['admin', 'customer'], defaultValue: 'customer', required: true,
+      // Without this, a customer could make themselves a shop admin through the REST API.
+      access: { create: isShopAdmin, update: isShopAdmin },
+    },
+  ],
+}
 
 export default buildConfig({
-  plugins: [
-    payloadEcommerce({
-      // All options are optional; see "Options" below
-    }),
-  ],
+  collections: [Users], // and your media collection
+  plugins: [payloadEcommerce({ isAdmin: isShopAdmin })],
+  // ...your db, editor and secret
 })
 ```
 
-The plugin adds the five collections below. Orders and carts relate to your users collection and product images to your media collection; your config has to provide both (`users` and `media` unless you set `userCollection` / `mediaCollection`).
+- The field access lets only a shop admin set `role`, so step 4 creates the first shop admin from a script, where Payload's Local API bypasses access control.
+- Payload's own default lets every signed-in user read and change all documents of a collection that has no `access` rules. That includes `users` and your media collection, so give them `access` rules before customers can register.
+- Without the `isAdmin` option, a shop admin is a user whose `role` is `'admin'` or whose `roles` array contains `'admin'`. A `users` collection with neither field then has no shop admins, and nobody can create a product in the admin panel.
+- If no customer ever gets an account in `users` (guest checkout only), you can leave the `role` field out and pass `isAdmin: ({ req }) => req.user?.collection === 'users'`. Everyone who can sign in to `users` is then a shop admin.
 
-### Options
+### 3. Update the database schema and the types
 
-| Option | Default | What it does |
-|--------|---------|--------------|
-| `collections.products` / `categories` / `orders` / `carts` / `coupons` | default slugs | A string renames the collection; a function extends it (see [Extending Collections](#extending-collections)) |
-| `userCollection` | `'users'` | Auth collection the `user` field of orders and carts relates to, and whose users own their carts and orders |
-| `mediaCollection` | `'media'` | Upload collection product `images` relate to |
-| `isAdmin` | `role === 'admin'` or `roles` includes `'admin'` | Who manages the shop (see [Access control](#access-control)) |
-| `roundMoney` | two decimals | Rounds the discount, tax and total the plugin calculates; pass `Math.round` for integer cents (see [Money](#money)) |
-| `cartCleanupTask` | `false` | `true` registers the jobs task that deletes expired carts; `{ schedule }` also schedules it (see [Carts](#carts-1)) |
-| `hooks.calculateTax` | – | Returns the tax of an order (see [Tax Configuration](#tax-configuration)) |
-| `hooks.beforeCreateOrder` | – | Receives and returns the data of a new order, after coupon and tax and before the total is computed |
-| `hooks.afterCreateOrder` | – | Runs after a new order took its stock; throwing fails the order |
-| `disabled` | `false` | Keeps the collections (fields and access rules, so the database schema does not change) but removes the plugin's collection hooks and does not register the cart cleanup task |
+- **Postgres and SQLite**: the plugin adds tables. In development Payload pushes the schema on start. For a database you manage with migrations, run `payload migrate:create` and `payload migrate`. Do the same after upgrading the plugin, because a release can add fields.
+- **MongoDB**: nothing to do.
+- Run `payload generate:types` so that the helpers return your generated `Product`, `Cart`, `Order` and `Coupon` types.
 
-Renaming works everywhere: relationships between the collections, hooks and the server helpers all follow the configured slugs, so `getEcommerce(payload)` needs no slug arguments. `getEcommerceSlugs(payload)` returns the slugs in use.
+On SQLite, and on MongoDB without a replica set, the plugin logs one warning at startup that writes spanning several documents are not atomic. Orders work, but a cancellation that fails partway can leave part of the order's stock unreleased. See [Database support](#database-support).
 
-The collections are locked down by default: only an admin can manage them, and by default an admin is a user with `role: 'admin'`. Read [Access control](#access-control) before you open the admin panel.
+### 4. Create a shop admin and a product, and order the product
 
-## Access control
-
-Every collection gets access rules, which apply to REST, GraphQL, the admin panel and Local API calls made with `overrideAccess: false`:
-
-| Collection | Everyone | Signed-in user | Admin |
-|------------|----------|----------------|-------|
-| products | read `active` products | same | read and write all |
-| categories | read | same | read and write all |
-| coupons | – | – | read and write all |
-| orders | – | read their own (`user` is them) | read and write all |
-| carts | – | read, create and update their own (`user` is them) | read and write all |
-
-- Guest carts (`sessionId`) and guest orders are not reachable through the API without an admin. A storefront reaches them on the server through `getEcommerce(payload)`.
-- Orders are created on the server (`createOrderFromCart`), not by customers through the API: whoever creates an order decides its prices.
-- Coupons cannot be listed or read by customers. Validate a code on the server with `ecommerce.coupons.validateCoupon`.
-- On a cart, only an admin can change `user` and `sessionId` after it is created.
-- An order's `accessToken` is not readable or writable through the API by anyone, admins included (see [Order access tokens](#order-access-tokens)).
-- "Signed-in user" is a user of `userCollection` (default `'users'`).
-
-**Who is an admin** is decided by the `isAdmin` option. The default accepts a signed-in user whose `role` is `'admin'` or whose `roles` array contains `'admin'`. If your users collection has neither field, nobody is an admin and the collections cannot be managed until you pass your own check:
+Save this as `scripts/demo.ts` and run it once with `pnpm payload run scripts/demo.ts`, which loads your Payload config and environment first.
 
 ```typescript
-payloadEcommerce({
-  // Everyone in a separate `admins` auth collection manages the shop
-  isAdmin: ({ req }) => req.user?.collection === 'admins',
-})
-```
-
-If you rely on a `role` field, protect it with field access so customers cannot change their own role.
-
-To change a rule for one collection, set `access` in a collection extender; it receives the collection with the defaults already applied:
-
-```typescript
-payloadEcommerce({
-  collections: {
-    products: (base) => ({ ...base, access: { ...base.access, read: () => true } }),
-  },
-})
-```
-
-## Collections
-
-### Products
-- Title, slug (generated from the title when empty), description, price, compare-at price, SKU, barcode, images
-- Variants (size, color, etc.), each with an optional price, SKU and own stock number. A variant's price, when filled in, replaces the product's price for cart and order lines of that variant (see [Prices](#prices))
-- Categories (many per product)
-- Optional stock tracking (`inventory.trackQuantity`, `inventory.quantity`). `inventory.lowStockThreshold` is a plain field for your own use; the plugin sends no low-stock alerts
-- Status: draft | active | archived
-
-`ecommerce.products.getProducts({ search })` looks for the text in the title and the SKU. On SQLite it also matches the description; on Postgres it does not, because the description is rich text, which Postgres stores as `jsonb` and cannot match against text.
-
-### Orders
-- Order number, items, subtotal, discount, tax, shipping and a computed total
-- A shipping address (first name, last name, address line, city and country are required; `state` and `postalCode` are optional, since not every country has them) and an optional billing address
-- An optional `user`, and a `customerEmail` to reach the customer of a guest order
-- An `accessToken` generated by the plugin, for a link that lets a guest see their order (see [Order access tokens](#order-access-tokens))
-- Status: pending | processing | shipped | delivered | cancelled | refunded
-- Payment fields (`paymentStatus`, `paymentMethod`, `paymentId`) that your payment integration sets; the plugin takes no payments and sends no emails
-- Moving an order to cancelled or refunded puts its stock and coupon use back
-
-### Carts
-- For a logged-in user or a guest session id
-- Auto-calculated subtotal, each line priced with its variant's price when the variant has one
-- Expire 30 days after the last change (see [Carts](#carts-1))
-
-### Coupons
-- Types: percentage | fixed | freeShipping
-- Total and per-customer usage limits, date range, minimum purchase
-- Product and category restrictions
-
-### Categories
-- Name, slug (generated from the name when empty), description
-- An optional `parent` category. The plugin stores the relationship only; building a tree or breadcrumb from it is up to you
-
-## Server-Side Usage
-
-Use the `getEcommerce` helper for server-side operations:
-
-> `getEcommerce` was called `useEcommerce` in 0.1.0. The old name still works but is deprecated: it is not a React hook, and the `use` prefix makes the `react-hooks/rules-of-hooks` lint rule reject calls from server actions and route handlers.
-
-```typescript
-import { getPayload } from 'payload'
+// scripts/demo.ts
+import config from '@payload-config'
 import { getEcommerce } from '@xtr-dev/payload-ecommerce'
+import { randomUUID } from 'crypto'
+import { getPayload } from 'payload'
 
 const payload = await getPayload({ config })
-// Trusted server code: bypasses access control (see "Helpers and access control" below)
 const ecommerce = getEcommerce(payload)
 
-// Add to cart
-await ecommerce.cart.addToCart({
-  sessionId: 'session-123',
-  productId: 'product-id',
-  quantity: 2,
-  variant: 'Medium', // optional; the `name` of one of the product's variants
-})
+const admin = { email: 'admin@example.com', password: 'replace-this-password', role: 'admin' }
+await payload.create({ collection: 'users', data: admin })
 
-// Create order from cart
-const order = await ecommerce.orders.createOrderFromCart({
-  cartId: 'cart-id',
-  orderData: {
-    shippingAddress: { /* ... */ },
-    billingAddress: { /* ... */ },
-    paymentMethod: 'credit_card',
-    shipping: 5,
-    couponCode: 'SAVE10', // optional; validated and applied by the plugin
+const product = await payload.create({
+  collection: 'products',
+  data: {
+    title: 'Blue Shirt',
+    price: 25, // 25.00. Amounts are plain numbers in one unit that you choose, see Concepts
+    status: 'active', // the default is 'draft', and only active products can be ordered
+    inventory: { trackQuantity: true, quantity: 10 }, // 10 units, shared by both variants below
+    variants: [{ name: 'Medium' }, { name: 'Large', price: 27 }],
   },
 })
 
-// Preview a coupon (see "Coupons" below)
-const result = await ecommerce.coupons.validateCoupon({
-  code: 'SAVE10',
-  cartTotal: 100,
-  productIds: ['product-1', 'product-2'],
-})
-```
-
-`createOrderFromCart` takes everything about the order in `orderData`; `shippingAddress` is the only required part. (0.2.0 and earlier also read `shippingAddress`, `billingAddress`, `paymentMethod` and `notes` next to `cartId`; those are no longer read.)
-
-Document ids are strings on MongoDB and numbers on SQLite and Postgres. Every helper accepts both, and converts an id to the type its collection uses, so a numeric id that arrives as text (`'5'` from a URL, a form or a JSON body) works on SQL databases. `toDocumentId(payload, collectionSlug, id)` is exported for your own Local API calls. A relationship field holds either a bare id or the populated document, depending on `depth`. Use the exported `getRelationshipId` to read the id in both cases:
-
-```typescript
-import { getRelationshipId } from '@xtr-dev/payload-ecommerce'
-
-const productIds = cart.items.map((item) => getRelationshipId(item.product))
-```
-
-### Typed results
-
-With [generated types](https://payloadcms.com/docs/typescript/generating-types) and the default collection slugs, the helpers return your generated document types without casts:
-
-```typescript
-const cart = await ecommerce.cart.getCart(user.id) // Cart | null
-const order = await ecommerce.orders.createOrderFromCart({ cartId, orderData }) // Order
-const { docs } = await ecommerce.products.getProducts() // Product[]
-
-const result = await ecommerce.coupons.validateCoupon({ code, cartTotal })
-if (result.valid) {
-  result.coupon // Coupon
-} else {
-  result.reason // CouponRefusalReason
-  result.coupon // Coupon | undefined
-}
-```
-
-The types are those of your collections named `carts`, `coupons`, `orders` and `products`. If you renamed a collection, name its type yourself; collections you leave out keep the default:
-
-```typescript
-import type { ShopCart, ShopOrder } from './payload-types'
-
-const ecommerce = getEcommerce<{ carts: ShopCart; orders: ShopOrder }>(payload)
-```
-
-Do the same when one of those four slugs belongs to a collection of your own that is not the plugin's, because the default would be that collection's type. Without generated types, and for a renamed collection without a type argument, documents are untyped (`JsonObject & TypeWithID`).
-
-`getCart`, `findCouponByCode` and `getOrderByToken` return `null` when there is nothing to find. `getOrder` and `getProduct` throw Payload's `NotFound` instead. The helper types are exported as `EcommerceHelpers`, `CartHelpers`, `OrderHelpers`, `CouponHelpers`, `ProductHelpers` and `ApplyCouponResult`; each takes the document type as a type argument.
-
-### Helpers and access control
-
-`getEcommerce(payload)` bypasses the collections' access rules (`overrideAccess: true`). That is what a storefront needs for guest carts and for creating orders, and it means your server code decides whose cart or order is touched: only pass ids (`userId`, `sessionId`, `cartId`, `orderId`) that belong to the visitor, for example a session id read from your own cookie.
-
-To have the helpers enforce the access rules for a signed-in user instead, pass the user (or the request) with `overrideAccess: false`:
-
-```typescript
-const ecommerce = getEcommerce(payload, { overrideAccess: false, user })
-// or: getEcommerce(payload, { overrideAccess: false, req })
-
-await ecommerce.cart.getCart(user.id)       // their cart
-await ecommerce.orders.getOrder(orderId)    // throws unless it is their order
-```
-
-In that mode cart, order and product reads, cart changes and `updateOrderStatus` run as that user. `createOrderFromCart` reads the cart as the user, so it only works on their own cart, and then creates the order with full access. Coupon validation and the inventory helpers always run with full access. A `req` passed without `overrideAccess: false` is only used to join its transaction.
-
-### Guest checkout
-
-A cart belongs to a user (`userId`) or to a guest session (`sessionId`, any string you keep in a cookie). An order created from a guest cart has no `user`, so pass the address to reach the customer at:
-
-```typescript
-const cart = await ecommerce.cart.addToCart({ sessionId, productId, quantity: 1 })
+// A guest cart. For a signed-in customer pass `userId` in place of `sessionId`.
+const cart = await ecommerce.cart.addToCart({ sessionId: randomUUID(), productId: product.id, quantity: 2, variant: 'Large' })
+console.log(cart.subtotal) // 54: two units at the Large variant's price of 27
 
 const order = await ecommerce.orders.createOrderFromCart({
   cartId: cart.id,
   orderData: {
-    customerEmail: 'guest@example.com', // stored on the order as `customerEmail`
-    shippingAddress: { firstName, lastName, address1, city, country }, // state and postalCode optional
+    customerEmail: 'ada@example.com',
+    // Every order needs a shipping address, also for digital goods. These five fields are required. All are free text.
+    shippingAddress: { firstName: 'Ada', lastName: 'Lovelace', address1: '1 Main Street', city: 'Amsterdam', country: 'NL' },
+    shipping: 5,
   },
 })
+console.log(order.orderNumber) // 'ORD-1797001548698-790': a timestamp and three random digits
+console.log(order.total) // 59: subtotal 54 − discount 0 + tax 0 + shipping 5
+console.log(order.status, order.paymentStatus) // 'pending' 'pending'
 ```
 
-`customerEmail` is optional and can also be set on the order of a signed-in user. The billing address defaults to the shipping address. Guest carts and guest orders are only reachable through these helpers or as an admin (see [Access control](#access-control)). To show a guest their order afterwards, use its [access token](#order-access-tokens).
+The order was priced from the product on the server. A cart stores no prices: its `subtotal` is recomputed from the products on every save. The product's `inventory.quantity` went from 10 to 8 when the order was created, before any payment. The cart still exists and is empty. Sign in to the admin panel as `admin@example.com` to see the order under Orders, and change the password there.
 
-### Order access tokens
+When the order cannot be created (not enough stock, an invalid coupon, a product that is no longer `active`), `createOrderFromCart` throws and the cart keeps its contents. See [When an order is rejected](#when-an-order-is-rejected). [Checkout](#checkout) shows the same calls behind routes that a browser can use, and [Connecting payments](#connecting-payments) how to mark the order paid.
 
-A guest has no account to sign in to, so the default access rules give them no way back to their order, and an order id or number is too easy to guess to serve as a key on its own. Every order therefore gets an `accessToken` when it is created: 32 random bytes as 43 URL-safe characters. Put it in the link you give the customer (the confirmation redirect, the confirmation email), and look the order up with it:
+## Concepts
+
+- **Customer, guest, shop admin.** A customer is whoever shops. A signed-in customer is a user of the auth collection named by the `userCollection` option (default `users`). A guest is a customer who is not signed in. A shop admin is a user for whom the `isAdmin` option returns `true`.
+- **Line.** One entry of the `items` array of a cart or an order: a product, a quantity and optionally a variant. A cart holds one line per product and variant.
+- **Variant.** One row of a product's `variants` array: `{ name, sku?, price?, inventory? }`. A line names a variant by its `name`, matched exactly. A variant without a `price` costs the product's `price`. A variant without an `inventory` number draws from the product's `inventory.quantity`. There are no option dimensions such as size and colour.
+- **Money.** Amounts are plain numbers, and there is no currency field. Use major units (`19.99`) or integer minor units (`1999` cents), and the same one for prices, shipping, tax and discounts. See [Prices, tax and totals](#prices-tax-and-totals).
+- **Guest session.** A cart belongs to a signed-in customer (`userId`) or to a guest session (`sessionId`). You create the `sessionId`, keep it in a cookie and pass it to the helpers. The plugin sets and reads no cookies.
+- **Order status and payment status.** An order's `status` is `pending`, `processing`, `shipped`, `delivered`, `cancelled` or `refunded`. Stock and coupon use follow it: `cancelled` and `refunded` release them. Its `paymentStatus` is `pending`, `paid`, `failed` or `refunded`. That one is yours to set, and the plugin never reads or changes it. Both start as `pending`.
+- **Access token.** Every order gets a random `accessToken` when it is created. Whoever presents it can read that order without signing in, which is how a guest gets back to their order. `createOrderFromCart` returns it so that you can put it in the order link of the customer who placed the order. Show it to nobody else. See [Guest checkout and order links](#guest-checkout-and-order-links).
+- **Rejected.** The plugin rejects an order or a cart line it cannot accept, for example for a product that is out of stock: the call throws an `OrderRejectedError` and nothing is saved. See [When an order is rejected](#when-an-order-is-rejected).
+- **Collection extender.** A function, passed in the `collections` option, that receives one of the plugin's collections and returns the collection to use. It is how you add fields, Payload collection hooks or your own `access` rules: `products: (base) => ({ ...base, fields: [...base.fields, { name: 'brand', type: 'text' }] })`. See [Extending and renaming collections](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/collections.md#extending-and-renaming-collections).
+
+### Helpers
+
+`getEcommerce(payload, options?)` returns the helpers below. It is a plain function for server code, and a call is cheap. The second argument is `{ overrideAccess?, user?, req? }`:
+
+- By default (`overrideAccess: true`) the helpers bypass the collections' access rules. A guest checkout needs that, because no access rule can identify a guest.
+- With `{ overrideAccess: false, user }` the helpers read carts, orders and products and change carts and order statuses as that user, under the [access rules](#access-control). `{ overrideAccess: false, req }` uses the user of that request.
+- A `req` also makes every call join that request's database transaction.
+
+| Helper | What it does |
+| --- | --- |
+| `cart.addToCart({ productId, quantity, variant?, userId?, sessionId? })` | Adds a line to the customer's cart, or adds to the quantity of the line when the cart has it. Creates the cart when there is none |
+| `cart.getCart(userId?, sessionId?)` | The customer's cart, or `null`. The arguments are positional: `getCart(userId)` or `getCart(undefined, sessionId)` |
+| `cart.updateCartItem({ cartId, productId, quantity, variant?, owner? })` | Sets the quantity of a line. 0 removes the line |
+| `cart.removeFromCart({ cartId, productId, variant?, owner? })` | Removes a line |
+| `cart.clearCart(cartId, owner?)` | Removes every line |
+| `cart.deleteExpiredCarts()` | Deletes the carts that were last changed more than 30 days ago |
+| `orders.createOrderFromCart({ cartId, orderData, owner? })` | Creates an order from the cart's lines, takes the stock, counts the coupon use and empties the cart |
+| `orders.getOrder(orderId)` | The order. Throws Payload's `NotFound` when there is none |
+| `orders.getOrderByToken({ orderNumber, token })` | The order when `token` is its access token, otherwise `null`. Takes `orderId` in place of `orderNumber` |
+| `orders.getUserOrders(userId)` | The customer's 10 newest orders |
+| `orders.updateOrderStatus({ orderId, status, trackingNumber?, trackingUrl? })` | Sets the `status`, the same as a `payload.update`, and returns the order as the other order helpers do |
+| `orders.calculateTotal({ subtotal, discount, tax, shipping })` | The total an order with these amounts gets, to show before the order exists |
+| `coupons.validateCoupon({ code, cartTotal, userId?, productIds?, categoryIds? })` | Checks a coupon code for a cart without using it. See [Coupons](#coupons) |
+| `coupons.findCouponByCode(code)` | The coupon, or `null` |
+| `coupons.incrementCouponUsage(id)`, `coupons.decrementCouponUsage(id)` | Count or release a coupon use that is not an order's. Orders do this themselves |
+| `products.getProducts({ category?, search?, minPrice?, maxPrice?, limit?, page? })` | A page of `active` products. See [Showing products](#showing-products) |
+| `products.getProduct(id)` | One product by id, whatever its status |
+| `products.checkInventory(productId, quantity, variant?)` | `{ available, quantity }`: whether that many units are in stock, and how many are |
+| `products.reduceInventory(productId, quantity, variant?)`, `products.restoreInventory(productId, quantity, variant?)` | Take units out of stock or put them back, for stock movements that are not orders |
+
+`owner` is `{ userId }` or `{ sessionId }`. With it, a helper rejects a cart that belongs to someone else. Every order helper returns the order with customer-facing fields only: `user` and `coupon` are ids, and each line's `product` is `{ id, title, slug, sku, images }`. Arguments, return values and errors are in the [helpers reference](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md).
+
+## Security
+
+Read this before you connect the helpers to a browser. [Checkout](#checkout) applies every rule below in one example.
+
+- **The helpers do not check whose cart or order an id is.** They act on whatever `cartId`, `orderId`, `userId` or `sessionId` they get. Ids are sequential numbers on Postgres and SQLite, so a `cartId` taken from a request body lets a customer change someone else's cart. Find the cart with `getCart` from the signed-in user or from your own session cookie. Where a cart id does come from a request, pass `owner`.
+- **A guest `sessionId` is the only key to a guest cart.** Make it an unguessable random value, such as `crypto.randomUUID()`, and keep it in an `httpOnly` cookie.
+- **Build `orderData` in server code.** `createOrderFromCart` prices the lines from the products and computes the subtotal itself. It stores `tax`, `shipping`, `discount`, `status` and `paymentStatus` as given, so values copied from a request body let a customer order with free shipping or as `paid`. Passing `overrideAccess: false` does not change this: the order is still created with full access.
+- **Pick the fields you send to a browser.** An order from an order helper is safe to send to the customer who placed it. A cart from a cart helper contains whole product documents, stock numbers included, and the result of `validateCoupon` contains the whole coupon.
+- **A line without a variant is accepted, also for a product that has variants.** It is priced at the product's `price` and draws from the product's stock. A signed-in customer can save such a line to their own cart through Payload's REST API, so a check in your own route does not cover it. Give the product a `price` you are willing to sell at, or reject those lines in a Payload `beforeChange` hook that you add to the carts collection with a collection extender.
+- **Quantities can be fractions.** The carts collection only requires a quantity of at least 1, so `1.5` is accepted. Check for a whole number before you call `addToCart` or `updateCartItem`.
+- **Keep order creation closed.** The access rules let only shop admins create orders through REST or GraphQL, because the caller of a create decides the prices. Keep it that way if you change the rules.
+- **The default `isAdmin` looks at `role` only.** It accepts a user of any auth collection whose `role` is `'admin'`, not only of `userCollection`, and it relies on field access such as the one in the [quick start](#2-add-the-plugin-and-say-who-the-shop-admin-is) to keep customers from setting the field.
+
+## Checkout
+
+Two Next.js route handlers for a guest storefront. The first adds a product to the cart and sets the session cookie:
 
 ```typescript
-const order = await ecommerce.orders.createOrderFromCart({ cartId, orderData })
-redirect(`/orders/${order.orderNumber}?token=${order.accessToken}`)
+// app/api/cart/route.ts
+import config from '@payload-config'
+import { getEcommerce, getOrderRejection, getRelationshipId } from '@xtr-dev/payload-ecommerce'
+import { randomUUID } from 'crypto'
+import { type NextRequest, NextResponse } from 'next/server'
+import { getPayload } from 'payload'
 
-// On the order page, with values straight from the URL:
-const order = await ecommerce.orders.getOrderByToken({ orderNumber, token }) // or { orderId, token }
+export async function POST(request: NextRequest) {
+  const { productId, quantity, variant } = await request.json()
+  const isId = typeof productId === 'string' || typeof productId === 'number'
+  const isVariant = variant === undefined || typeof variant === 'string'
+  // The carts collection accepts fractions, so whole numbers are checked here.
+  const isQuantity = Number.isInteger(quantity) && quantity >= 1
+  if (!isId || !isVariant || !isQuantity) return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
+
+  const payload = await getPayload({ config })
+  // The guest session: a random id in a cookie that scripts in the page cannot read.
+  const sessionId = request.cookies.get('cart-session')?.value ?? randomUUID()
+
+  let cart
+  try {
+    cart = await getEcommerce(payload).cart.addToCart({ sessionId, productId, quantity, variant })
+  } catch (error) {
+    // getOrderRejection returns the reason when the plugin rejected the line (a variant the
+    // product does not have, a product that does not exist or is not active, a cart that is
+    // being checked out) and undefined for any other error.
+    if (!getOrderRejection(error)) throw error
+    return NextResponse.json({ error: 'This product is not available' }, { status: 400 })
+  }
+
+  // A line's `product` is the whole product document here, so only its id is sent.
+  // getRelationshipId returns the id of a relationship value, whether that is a document or an id.
+  const response = NextResponse.json({
+    items: (cart.items ?? []).map(({ product, quantity, variant }) => ({ product: getRelationshipId(product), quantity, variant })),
+    subtotal: cart.subtotal,
+  })
+  const thirtyDays = 60 * 60 * 24 * 30 // the lifetime of a cart
+  response.cookies.set('cart-session', sessionId, { httpOnly: true, maxAge: thirtyDays, path: '/', sameSite: 'lax', secure: true })
+  return response
+}
+```
+
+The second route creates the order from the cart that belongs to the cookie:
+
+```typescript
+// app/api/checkout/route.ts
+import config from '@payload-config'
+import { getEcommerce, getOrderRejection } from '@xtr-dev/payload-ecommerce'
+import { type NextRequest, NextResponse } from 'next/server'
+import { getPayload } from 'payload'
+
+export async function POST(request: NextRequest) {
+  const { couponCode, email, shippingAddress } = await request.json()
+  const isAddress = typeof shippingAddress === 'object' && shippingAddress !== null
+  const isCode = couponCode === undefined || typeof couponCode === 'string'
+  if (!isAddress || !isCode) return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
+
+  const payload = await getPayload({ config })
+  const ecommerce = getEcommerce(payload)
+
+  // The cart is found from the cookie. A cart id from the request body is never used.
+  const sessionId = request.cookies.get('cart-session')?.value
+  const cart = sessionId ? await ecommerce.cart.getCart(undefined, sessionId) : null
+  if (!cart?.items?.length) return NextResponse.json({ error: 'Your cart is empty' }, { status: 400 })
+
+  try {
+    const order = await ecommerce.orders.createOrderFromCart({
+      cartId: cart.id,
+      // Only the coupon code, the email and the address come from the customer. Payload
+      // validates them and drops address fields the orders collection does not have.
+      // Amounts and statuses are decided here.
+      orderData: { couponCode, customerEmail: email, shipping: 5, shippingAddress },
+    })
+    // The access token goes to the customer who placed the order, for their order link.
+    const { accessToken, orderNumber, total } = order
+    return NextResponse.json({ accessToken, orderNumber, total })
+  } catch (error) {
+    // A validation error means that no order was created, so the customer may try again.
+    if ((error as Error).name !== 'ValidationError') throw error
+    // A rejection has a reason, such as 'out_of_stock' or 'expired'. Any other validation
+    // error is an address field or an email address that is missing or malformed.
+    const reason = getOrderRejection(error)?.reason ?? 'invalid_order'
+    // Double submit: createOrderFromCart claims the cart, so a second request for the same
+    // cart gets one of these two reasons and creates no order.
+    if (reason === 'checkout_in_progress' || reason === 'already_ordered') {
+      return NextResponse.json({ error: 'This order is already being placed' }, { status: 409 })
+    }
+    return NextResponse.json({ error: `Order rejected: ${reason}` }, { status: 400 })
+  }
+}
+```
+
+`createOrderFromCart` claims the cart before it reads the lines, so of three checkout requests sent at the same moment, one gets the order and two get status 409. A request that is rejected for another reason gives the cart back, and the customer can try again. When the order is created and emptying the cart then fails, the order is still returned. [Double submits and a failed cart update](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#double-submits-and-a-failed-cart-update) describes the claim, how long it holds after a crash, and what a cart change during a checkout does.
+
+For a signed-in customer, take the user from `payload.auth({ headers: request.headers })`, pass `userId: user.id` to `addToCart` and call `getCart(user.id)`.
+
+## Connecting payments
+
+The plugin stores `paymentStatus`, `paymentMethod` (free text) and `paymentId` (free text, for your payment provider's transaction id) on an order and never sets them itself. Update the order with the Local API. A typical flow:
+
+1. **Checkout.** Call `createOrderFromCart`. The order's `status` and `paymentStatus` are both `pending`, and the order holds its stock and coupon use from this moment.
+2. **Start the payment** for `order.total` with your payment provider. Take the amount from the order, not from the browser. Put the order's id in the payment's metadata and store the provider's id on the order as `paymentId`.
+3. **Webhook.** In the route your payment provider calls, verify the provider's signature and read the order id from the metadata. Then update the order. This is also the place to send the confirmation email, or to queue a job that sends it.
+
+   ```typescript
+   // `orderId` and `paid` come from the webhook's verified payload.
+   const order = await payload.findByID({ collection: 'orders', id: orderId, depth: 0 })
+
+   if (paid && order.status === 'cancelled') {
+     // Paid after step 4 cancelled the order. Its stock is released, so record the payment and refund it.
+     await payload.update({ collection: 'orders', id: orderId, data: { paymentStatus: 'paid' } })
+   } else if (paid) {
+     await payload.update({ collection: 'orders', id: orderId, data: { paymentStatus: 'paid', status: 'processing' } })
+   } else {
+     // Failed or expired. Setting `status` to cancelled is what releases the stock and the coupon use.
+     await payload.update({ collection: 'orders', id: orderId, data: { paymentStatus: 'failed', status: 'cancelled' } })
+   }
+   ```
+
+4. **Abandoned orders.** A customer who closes the payment page leaves a `pending` order that keeps its stock. Nothing expires such orders. Cancel them from your own scheduled job:
+
+   ```typescript
+   const cutoff = new Date(Date.now() - 60 * 60 * 1000).toISOString() // older than one hour
+   const where = { status: { equals: 'pending' }, paymentStatus: { equals: 'pending' }, createdAt: { less_than: cutoff } }
+   const { docs } = await payload.find({ collection: 'orders', depth: 0, limit: 100, where })
+   for (const order of docs) {
+     await payload.update({ collection: 'orders', id: order.id, data: { status: 'cancelled' } })
+   }
+   ```
+
+> **Stock and coupon use follow `status`, never `paymentStatus`.** Setting `status` to `cancelled` or `refunded` releases them, once. Setting only `paymentStatus` to `failed` or `refunded` releases nothing.
+
+**A payment for an order that is already cancelled.** The plugin does not stop you from setting a cancelled order back to `processing`, but it does not take the stock or count the coupon use again, so that order would hold nothing. That is why the webhook above checks `status` first. Refund the payment, or create a new order for the same lines with `payload.create`, which checks and takes the stock again and is rejected when the stock is gone.
+
+The demo in this repository wires this up with [@xtr-dev/payload-billing](https://github.com/xtr-dev/payload-billing): a Payload collection hook on the payments collection in [`dev/payload.config.ts`](https://github.com/xtr-dev/payload-ecommerce/blob/main/dev/payload.config.ts) copies the payment status to the order.
+
+## Guest checkout and order links
+
+An order created from a guest cart has no `user`. Pass `customerEmail` in `orderData` so that you can reach the customer. Guest carts and guest orders cannot be read through REST or GraphQL except by a shop admin, so a guest gets back to their order with its [access token](#concepts). Put the token in the link you give the customer, and look the order up with it:
+
+```typescript
+import { notFound, redirect } from 'next/navigation'
+
+// After checkout, with the values the checkout route returned:
+redirect(`/orders/${orderNumber}?token=${accessToken}`)
+
+// On the order page, with both values straight from the URL:
+const order = await ecommerce.orders.getOrderByToken({ orderNumber, token })
 if (!order) notFound()
 ```
 
-`getOrderByToken` returns the order (relationships populated, depth 2) only when the token is that order's token, and `null` otherwise. A wrong token, an order that does not exist, an order without a token and input that is not a string all give the same `null`, so order numbers cannot be probed, and the token is compared in constant time. Pass exactly one of `orderId` and `orderNumber`. It reads with full access also for helpers created with `overrideAccess: false`, because holding the token is the permission; combine it with your own check when signed-in customers or admins should reach the page without a token.
+`getOrderByToken` returns `null` for a wrong token and for an order that does not exist alike, so order numbers cannot be probed. Whoever has the link can see the order, and the plugin does not expire or rotate tokens. [Order access tokens](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#order-access-tokens) lists where the token can and cannot be read.
 
-About the field:
+## Showing products
 
-- The plugin generates the token on create and never changes it. A value passed by a caller is replaced, and an update cannot set it.
-- It cannot be read, written or used in a `where` filter through REST, GraphQL, the admin panel or the Local API with `overrideAccess: false`, by admins either. Server code reads it with the Local API's default `overrideAccess: true`: the order `createOrderFromCart` returns, `payload.create`, `payload.findByID`. An order document read that way contains the token, so pick fields before sending one to a browser that is not the customer's.
-- Whoever has the link can see the order, like any emailed order link. The plugin does not expire or rotate tokens.
-- Orders created before the field existed have no token and are never returned by `getOrderByToken`. If you need links for them, write your own values to `accessToken` in a migration, directly through the database adapter.
-- `matchesOrderAccessToken(order, token)` is exported for comparing in constant time against an order you already loaded.
+Everyone can read products with status `active` through Payload's REST and GraphQL API, for example `GET /api/products?where[slug][equals]=blue-shirt`. Draft and archived products are returned to shop admins only.
 
-### Money
+In server code, `ecommerce.products.getProducts()` returns a page of `active` products, optionally filtered by `category` (a category's id), `search`, `minPrice` and `maxPrice`. Your own `payload.find({ collection: 'products' })` calls bypass access control like every Local API call, so add `where: { status: { equals: 'active' } }` or pass `overrideAccess: false`. A product document contains its stock numbers. Categories have a `name`, a `slug` and an optional `parent`, and serve to group products and to restrict coupons.
 
-The plugin stores amounts as plain numbers and does not care whether they are major units (`19.99`) or integer minor units (`1999` cents), as long as you use one of them everywhere. What it calculates itself — a cart's subtotal, the line totals and subtotal of an order made with `createOrderFromCart`, a coupon's discount, the result of your `calculateTax` hook and the order total — it rounds with the `roundMoney` option:
+## Access control
 
-```typescript
-payloadEcommerce({
-  roundMoney: Math.round, // prices in integer cents: 10% of 1995 is 200, not 199.5
-})
-```
+The plugin sets access rules on its collections. They apply to REST, GraphQL, the admin panel and Local API calls made with `overrideAccess: false`.
 
-The default rounds to two decimals, which suits prices in major units. Amounts you pass in yourself (prices, `shipping`, a manual `discount`) are stored as given. `getRoundMoney(payload)` returns the configured function.
+| Collection | Everyone | Signed-in customer | Shop admin |
+| --- | --- | --- | --- |
+| products | read `active` products | same | read and write all |
+| categories | read | same | read and write all |
+| coupons | nothing | nothing | read and write all |
+| orders | nothing | read their own (`user` is them) | read and write all |
+| carts | nothing | read, create and update their own (`user` is them) | read and write all |
 
-### Prices
+- Guest carts (`sessionId`) and guest orders belong to nobody the API can identify. Only shop admins and server code reach them.
+- A signed-in customer can create and update their own cart through REST or GraphQL. A line has no price field and the cart's `subtotal` is recomputed on every save, so prices cannot be set this way. Only a shop admin can change a cart's `user` and `sessionId` after it is created, and a customer cannot create a cart with a `sessionId`.
+- Customers cannot list or read coupons. Check a code on the server with `validateCoupon`. A coupon's `usageCount` is counted by the plugin and cannot be changed through the admin panel, REST or GraphQL.
 
-A cart or order line is identified by its product and, optionally, the `name` of one of that product's variants. One function decides what a unit costs, and the cart subtotal and `createOrderFromCart` both use it:
+The `isAdmin` option decides who is a shop admin, as in [step 2 of the quick start](#2-add-the-plugin-and-say-who-the-shop-admin-is). When shop admins have an auth collection of their own, pass `isAdmin: ({ req }) => req.user?.collection === 'admins'`. To change a rule, set `access` in a [collection extender](#concepts).
 
-```typescript
-import { resolveUnitPrice } from '@xtr-dev/payload-ecommerce'
+## Options
 
-resolveUnitPrice(product)          // product.price
-resolveUnitPrice(product, 'Large') // the variant's own price when it has one, else product.price
-```
+Every option is optional. The options type is exported as `PayloadEcommerceConfig`.
 
-A variant price of `0` is a real price (a free variant); leave the field empty to use the product's price. A variant name the product does not have is priced at the product's price. Use the same function wherever your storefront shows a line price, so it matches the subtotal.
+| Option | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `isAdmin` | `({ req }) => boolean \| Promise<boolean>` | `role === 'admin'` or `roles` includes `'admin'` | Who is a shop admin |
+| `userCollection` | `string` | `'users'` | The auth collection that the `user` field of orders and carts relates to. Its users are the signed-in customers |
+| `mediaCollection` | `string` | `'media'` | The upload collection that product `images` relate to |
+| `collections.products`, `.categories`, `.orders`, `.carts`, `.coupons` | `string \| CollectionExtender` | `'products'`, `'categories'`, `'orders'`, `'carts'`, `'coupons'` | A string renames the collection, a function is a [collection extender](#concepts). The helpers follow a rename. Your own calls, such as `payload.update({ collection: 'orders' })`, have to use the new slug |
+| `roundMoney` | `(amount: number) => number` | two decimals | Rounds every amount the plugin calculates. Pass `Math.round` for prices in integer cents |
+| `hooks.calculateTax` | `(orderData) => number \| Promise<number>` | none | Returns the tax of an order. See [Prices, tax and totals](#prices-tax-and-totals) |
+| `hooks.beforeCreateOrder` | `(order) => Promise<order>` | none | Receives the data of a new order, with the fields of the orders collection, before its total is computed. Returns the data to save, for example with a handling fee added to `shipping`. A throw fails the create before anything is written |
+| `hooks.afterCreateOrder` | `(order) => Promise<void>` | none | Runs after the order's stock was taken and its coupon use counted. A throw undoes the create: no order is stored, and the stock and the coupon use are released. Do not send emails here |
+| `cartCleanupTask` | `boolean \| { schedule: { cron: string; queue: string }[] }` | `false` | A cart expires 30 days after its last change and is then ignored by the helpers, but stays in the database. This option registers a Payload jobs task that deletes expired carts. See [Cart expiry and cleanup](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#cart-expiry-and-cleanup) |
+| `disabled` | `boolean` | `false` | Keeps the collections and their access rules and removes the plugin's behaviour, to switch the shop off without a schema change. See [the `disabled` option](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/collections.md#the-disabled-option) |
 
-### Cart lines
+The three `hooks` options are functions of this plugin, not Payload hooks. `beforeCreateOrder` and `afterCreateOrder` run for every order that is created, also through the admin panel, and receive no `req`: get the Payload instance with `getPayload({ config })`. See [Order hooks](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#order-hooks).
 
-A cart holds one line per product + variant combination, so two variants of one product are two lines. `addToCart`, `updateCartItem` and `removeFromCart` all take the variant to say which line is meant; leaving it out means the line without a variant, never "any line of this product":
+## Prices, tax and totals
 
-```typescript
-// Sets the quantity of the "Medium" line only (0 or less removes that line)
-await ecommerce.cart.updateCartItem({ cartId, productId, variant: 'Medium', quantity: 3 })
-
-// Removes the "Medium" line only
-await ecommerce.cart.removeFromCart({ cartId, productId, variant: 'Medium' })
-```
-
-`updateCartItem` throws `Item not found in cart` when the cart has no line for that combination. The exported `isSameCartLine(item, productId, variant)` is the comparison the helpers use.
-
-## Example Implementation
-
-The `/dev` directory holds a Next.js storefront built on the plugin:
-- Product browsing and search
-- Shopping cart with coupons
-- Checkout that creates an order from the cart
-- Order pages
-- Payments through @xtr-dev/payload-billing's test provider, wired up in the demo's own code (API routes and a hook that syncs the payment status to the order)
-
-The demo's cart and checkout API routes are part of the demo, not of the plugin.
-
-Run the demo:
-```bash
-git clone https://github.com/xtr-dev/payload-ecommerce.git
-cd payload-ecommerce
-pnpm install
-pnpm dev
-```
-
-Visit `http://localhost:3000`
-
-## Extending Collections
-
-Pass a function to extend a collection with custom fields, hooks or access rules. It may also return another `slug` to rename the collection. The function is called twice while the config is built, so it should only return a new collection and have no side effects:
-
-```typescript
-payloadEcommerce({
-  collections: {
-    products: (baseConfig) => ({
-      ...baseConfig,
-      fields: [
-        ...baseConfig.fields,
-        {
-          name: 'brand',
-          type: 'text',
-        },
-      ],
-    }),
-  },
-})
-```
-
-## Slugs
-
-Products and categories have a unique `slug`. Leave it empty and it is generated from the product's `title` or the category's `name` (`"Café Crème 250g"` → `cafe-creme-250g`); when that slug is already taken, a number is appended (`blue-shirt-2`, `blue-shirt-3`, …). A slug you enter yourself is kept as entered and is not regenerated when the title changes; if it is already in use, the save is rejected with a validation error on `slug`. Clear the slug to have it generated again. `slugify` is exported.
-
-## Carts
-
-A cart belongs to a user (`userId`) or a guest session (`sessionId`) and expires 30 days after it was last changed: every change to a cart moves `expiresAt` to 30 days from now, unless the change sets `expiresAt` itself.
-
-The cart helpers treat an expired cart as absent: `getCart` returns `null`, `addToCart` starts a new cart, `updateCartItem` / `removeFromCart` / `clearCart` throw `Cart not found`, and `createOrderFromCart` throws `Cart has expired`.
-
-Expired carts stay in the database until you delete them. Nothing does that on its own; pick one:
-
-```typescript
-import { deleteExpiredCarts } from '@xtr-dev/payload-ecommerce'
-
-// From your own cron job, script or endpoint
-const { deleted } = await deleteExpiredCarts(payload)
-```
-
-```typescript
-// Or as a Payload jobs task: opt in, then queue it from your schedule
-payloadEcommerce({ cartCleanupTask: true })
-
-await payload.jobs.queue({ task: 'ecommerce-delete-expired-carts', input: {} })
-```
-
-```typescript
-// Or let Payload queue the task on a schedule (needs a Payload version with task schedules)
-payloadEcommerce({
-  cartCleanupTask: { schedule: [{ cron: '0 3 * * *', queue: 'nightly' }] },
-})
-```
-
-With `true` the task is only registered, not scheduled. With a `schedule` Payload queues it at those times, provided your jobs runner handles schedules for that queue (`jobs.autoRun`, or `payload.jobs.handleSchedules()` from your own cron). Either way it runs when your jobs runner processes the queue (`jobs.autoRun`, `payload jobs:run` or `payload.jobs.run()`). Task schedules are a feature of newer Payload releases (verified with 3.94); on a Payload version without them the `schedule` is ignored.
+- **Unit price.** The exported `resolveUnitPrice(product, variant?)` returns what one unit costs: the variant's own price when it has one, else `product.price`. A variant price of `0` is a real price. The cart subtotal and `createOrderFromCart` use this function, and it has no server-only imports, so use it wherever your storefront shows a line price.
+- **Rounding.** The plugin rounds what it calculates with the `roundMoney` option: cart subtotals, line totals, coupon discounts, the result of `calculateTax` and order totals. The default rounds to two decimals, which suits major units. For integer cents pass `roundMoney: Math.round`, so that 10% of 1995 is 200 and not 199.5. Amounts you pass in (prices, `shipping`, a manual `discount`) are stored as given.
+- **Total.** `total = subtotal − discount + tax + shipping`, computed when an order is saved. A `total` passed by the caller is ignored. A `discount` larger than the subtotal is lowered to the subtotal, so tax and shipping are still charged on a fully discounted order.
+- **Tax.** Tax is an amount added on top of the subtotal. Without the `hooks.calculateTax` option it is the `tax` your server code passes in `orderData`, or 0. With the option, the plugin calls your function for every new order and stores the amount it returns. The function receives `{ items, subtotal, discount, shipping, shippingAddress, billingAddress }`, and when it throws, the order is not created. [Tax calculation](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#tax-calculation) has an example. For prices that already include VAT, leave the option out and work out the VAT portion for display yourself.
 
 ## Coupons
 
-A coupon is applied by the plugin when an order is created with it. Pass the coupon's id as `coupon` (or its code as `orderData.couponCode` to `createOrderFromCart`); the orders collection then:
-
-1. Checks the coupon against the order: status `active`, within `validFrom`/`validUntil`, `usageCount` below `usageLimit`, the customer's earlier orders with this coupon (cancelled and refunded ones excluded) below `customerLimit` (an order without a `user` cannot use a coupon that has a `customerLimit`), `subtotal` at least `minPurchase`, and at least one order item matching `appliesToProducts` / `appliesToCategories` when those are set. A limit of 0 or an empty restriction means no limit.
-2. Rejects the order with a validation error on `coupon` when a check fails. The error carries the refusal's `reason` (see [When an order is rejected](#when-an-order-is-rejected)).
-3. Sets `discount` — a percentage of the subtotal (capped by `maxDiscount`) or the fixed amount, rounded with [`roundMoney`](#money) and never more than the subtotal. A `discount` passed together with a coupon is ignored.
-4. Sets `shipping` to 0 for a `freeShipping` coupon (its `discount` is 0).
-5. Increments the coupon's `usageCount`, and gives that use back when the order is cancelled or refunded (see "Inventory and Order Side Effects"). The count is the plugin's to keep: an update through the admin panel, REST or GraphQL cannot change `usageCount`, so saving a coupon never overwrites uses counted in the meantime. To correct it yourself, update it through the Local API.
-
-Tax and total are calculated after that, so they include the coupon's effect. Without a coupon, the caller's `discount` is used as is. Changing the coupon of an existing order does not recalculate it.
-
-To show the effect before ordering, use `validateCoupon`, which runs the same checks without using the coupon:
+A coupon has a `code`, a `type` (`percentage`, `fixed` or `freeShipping`) and a `value`: the percentage, or the fixed amount. Create one in the admin panel or in server code:
 
 ```typescript
-const result = await ecommerce.coupons.validateCoupon({
-  code: 'save10', // matched ignoring case; codes are stored in upper case
-  cartTotal: 100, // subtotal before discount, tax and shipping
-  userId, // the signed-in customer; a coupon with a customerLimit is refused without it
-  productIds, // needed for product-restricted coupons
-  categoryIds, // needed for category-restricted coupons
+await payload.create({
+  collection: 'coupons',
+  data: { code: 'WELCOME10', type: 'percentage', value: 10, maxDiscount: 20, minPurchase: 50 },
 })
-// { valid: true, discount: 10, freeShipping: false, coupon }
-// { valid: true, discount: 0, freeShipping: true, coupon }   for a free shipping coupon
-// { valid: false, discount: 0, freeShipping: false, reason: 'expired', error: 'Coupon has expired', coupon }
+// 10% off orders of 50 or more, at most 20 off. `{ type: 'fixed', value: 5 }` takes 5 off.
 ```
 
-A refusal has a `reason` to word your own message from. `error` is an English description meant for logs.
+A coupon is applied when an order is created with it: pass the code the customer typed as `orderData.couponCode`. The plugin checks the coupon's status and dates, its usage limits, the minimum purchase and its product and category restrictions, and rejects the order when one fails. Otherwise it sets the order's `discount`, never to more than the subtotal, or sets `shipping` to 0 for a `freeShipping` coupon. A `discount` passed together with a coupon is ignored. The coupon's `usageCount` goes up by one, and down again when the order is cancelled or refunded. The other fields and the checks in order are under [Coupon fields](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/collections.md#coupon-fields).
 
-| `reason` | The coupon is refused because |
-| --- | --- |
-| `not_found` | no coupon has this code (the only refusal without `coupon`) |
-| `inactive` | its status is `inactive` |
-| `not_yet_valid` | `validFrom` is in the future |
-| `expired` | `validUntil` has passed, or its status is `expired` |
-| `usage_limit` | `usageCount` has reached `usageLimit` |
-| `customer_required` | it has a `customerLimit` and no `userId` was given, so the limit cannot be counted; ask the visitor to sign in |
-| `customer_limit` | the customer's orders with it have reached `customerLimit` |
-| `min_purchase` | `cartTotal` is below `minPurchase`; the result also has `minPurchase`, the stored amount, to format as your shop formats money |
-| `not_applicable` | it is restricted to products or categories and the cart has none of them |
+To show the discount before the order exists, run the same checks with `ecommerce.coupons.validateCoupon({ code, cartTotal, userId, productIds, categoryIds })`. From a cart that `getCart` returned, pass:
 
-The checks run in this order and the first one that fails is reported. `error` is `Coupon has expired` for both ways a coupon expires (0.2.0 said `Coupon is not active` for the status). The types are exported as `ApplyCouponResult` and `CouponRefusalReason`. `coupon` is the whole coupon document (usage count, limits, restrictions, your internal description), also on a refusal, so pick the fields you need before sending a result to the browser; `dev/lib/couponPreview.ts` in this repository shows one way.
+- `cartTotal`: the cart's `subtotal`.
+- `userId`: the id of the signed-in customer. Leave it out for a guest.
+- `productIds`: the `id` of each line's `product`. `getCart` returns the lines with whole product documents.
+- `categoryIds`: the ids in the `categories` of each of those products. `getRelationshipId(category)` gives the id whether the category is a document or an id.
 
-A restricted percentage or fixed coupon discounts the whole subtotal once a matching product is in the order, not only the matching lines.
+It returns `{ valid, discount, freeShipping, reason?, coupon? }`. `reason` says why a coupon is not valid, and is one of the `coupon` reasons under [When an order is rejected](#when-an-order-is-rejected). `coupon` is the whole coupon document, which is not for the browser.
 
-## Order Totals
+## Stock
 
-An order's `total` is always computed by the plugin when the order is saved:
+Products with `inventory.trackQuantity` have stock, and a tracked product cannot be ordered beyond it. When an order is created with any status except `cancelled` or `refunded`, the plugin checks the stock, rejects an order that asks for more than is available, and takes the stock. When the order's `status` changes to `cancelled` or `refunded`, its stock and coupon use are released, once, also when it is cancelled twice by a double submit. The read-only order fields `inventoryReduced` and `couponUsageCounted` record what an order still holds.
 
-```
-total = subtotal − discount + tax + shipping
-```
+## When an order is rejected
 
-- `tax` comes from the `calculateTax` hook when one is configured (rounded with [`roundMoney`](#money); a negative result is stored as 0). Without the hook it is the `tax` passed by the caller, or 0. A hook that fails makes the order fail (see [Tax Configuration](#tax-configuration)).
-- The total is never negative: a discount larger than the rest of the order gives 0.
-- A `total` passed by the caller is ignored, so it can be left out. On update, tax is recalculated only when the items, `subtotal`, `discount`, `shipping` or an address actually differ from the stored order, and the total only when an amount differs. A status or tracking update, or re-saving an unchanged order in the admin UI, leaves both as they were.
-- The total is rounded with [`roundMoney`](#money).
-- To show the same total before the order exists (for example on a cart page), use `ecommerce.orders.calculateTotal({ subtotal, discount, tax, shipping })`, which rounds the same way. The exported `calculateOrderTotal(parts, roundMoney?)` is the function behind it; without its second argument it only removes floating point noise.
+A rejected order fails with an `OrderRejectedError`, whether it was created with `createOrderFromCart`, the Local API, REST, GraphQL or the admin panel. It is a Payload `ValidationError` (HTTP status 400) whose `message` is the reason in English. `getOrderRejection(error)` returns the reason as data, or `undefined` for any other error, such as a missing address field or a database error:
 
-## Tax Configuration
-
-Configure automatic tax calculation using the `calculateTax` hook:
-
-```typescript
-payloadEcommerce({
-  hooks: {
-    calculateTax: async (orderData) => {
-      // Access order information
-      const { items, subtotal, discount, shipping, shippingAddress, billingAddress } = orderData
-
-      // Implement your tax logic
-      const taxableAmount = subtotal - discount
-      const taxRate = 0.10 // 10%
-
-      // No need to round: the plugin rounds the result with `roundMoney`
-      return taxableAmount * taxRate
-    },
-  },
-})
-```
-
-The hook receives:
-- `items` - Array of order items with product, quantity, and price
-- `subtotal` - Order subtotal before tax/shipping
-- `discount` - Discount amount (from coupons)
-- `shipping` - Shipping cost
-- `shippingAddress` - Customer shipping address
-- `billingAddress` - Customer billing address
-
-**Examples:**
-
-```typescript
-// Simple fixed rate
-calculateTax: async ({ subtotal, discount }) => {
-  return (subtotal - discount) * 0.08875 // 8.875% NY tax
-}
-
-// Rate by state
-calculateTax: async ({ subtotal, discount, shippingAddress }) => {
-  const rates = {
-    'CA': 0.0725,
-    'NY': 0.08875,
-    'TX': 0.0625,
-  }
-  const rate = rates[shippingAddress?.state] || 0
-  return (subtotal - discount) * rate
-}
-```
-
-### When the hook fails
-
-An order is never saved without the tax the hook was supposed to calculate. When `calculateTax` throws, or returns something that is not a finite number, the create or update fails with:
-
-```
-Order was not created: tax could not be calculated (<the hook's error message>)
-```
-
-(`not updated` for an update.) The hook's own error is on the thrown error's `cause`. Tax is calculated before anything is written, so a failed create leaves no order, takes no stock and counts no coupon use, `createOrderFromCart` leaves the cart as it was, and a failed update changes nothing — a cancellation in that same update does not happen either. The error is a server error (HTTP 500 through the REST API), not a validation error.
-
-Because the hook only runs on an update that changes an item, amount or address, a status or tracking update still works while your tax service is down. If you would rather accept orders without tax in that case, catch the error inside your hook and return a fallback amount.
-
-## Inventory and Order Side Effects
-
-Products with `inventory.trackQuantity` have stock. A variant with its own `inventory` number is tracked separately; an order line without a variant, or for a variant whose `inventory` is empty, draws from the product's `inventory.quantity`. There is no backorder option: a tracked product cannot be ordered beyond its stock.
-
-When an order is created (any status except `cancelled` / `refunded`):
-
-1. Stock is checked first. An order asking for more than is available is rejected with a validation error on `items` such as `Not enough stock for "Blue Shirt" (variant "M"): 3 requested, 1 available`. Lines for the same product are added up. The error also carries the product, variant and quantities as data (see [When an order is rejected](#when-an-order-is-rejected)).
-2. Stock is reduced and the coupon's `usageCount` is incremented, each with one conditional database statement, so concurrent orders cannot oversell the last units or take a coupon past its `usageLimit`. The order that loses such a race is rejected.
-3. The `afterCreateOrder` hook runs.
-
-If any of these steps fails, the order is not created: inside a database transaction everything is rolled back, and on a database without transactions (the SQLite adapter's default) the plugin puts back what it took and deletes the order.
-
-The order records what it holds in two read-only fields, `inventoryReduced` and `couponUsageCounted`. When its status changes to `cancelled` or `refunded`, the stock is put back and the coupon use is given back, once; later updates do nothing more. "Once" also holds when the order is cancelled and refunded at the same moment, or cancelled twice by a double submit: each flag is cleared with one conditional database statement, and only the update that clears it gives anything back. The flags are written when the order is created and by that statement only; an update never writes them, so a value passed by a caller is ignored. Not handled: editing the items of an existing order does not adjust stock, and reopening a cancelled order does not take stock again.
-
-Limits:
-
-- The atomic statements are implemented for MongoDB and for the SQL adapters (SQLite, Postgres). With another adapter, or when the product stock, coupon usage or order flag columns have custom database names, the plugin falls back to read-then-write, which can oversell or restore twice under concurrency. It logs a warning the first time that happens (`[payload-ecommerce] No atomic … update …`), because the statements use parts of the adapters that are not public API. The plugin's tests assert that the atomic statements are used on SQLite, MongoDB and Postgres on Payload 3.37 and 3.94; if you see the warning after a Payload upgrade, please open an issue.
-- On the SQL adapters the statements carry their values in the SQL text, because the adapters' raw `execute` takes no parameters. Ids and variant names are written as literals that hold any text: custom text ids may contain any character except NUL, and on Postgres text with a backslash is written as an escape string (`E'…'`), which reads the same whether or not `standard_conforming_strings` is on. A statement that joins a Postgres transaction runs inside a savepoint, so when the database refuses it and your code catches the error, the transaction is still usable and commits what it wrote.
-- On MongoDB, concurrent orders in transactions that touch the same product can fail with MongoDB's transient "write conflict" error even when enough stock is left. Nothing is oversold; retry the order.
-- Giving back a cancelled or refunded order's stock is one statement per product or variant. Inside a database transaction (Postgres, MongoDB on a replica set, SQLite with `transactionOptions` set) a database error halfway rolls the whole update back, the cancellation included, and it can simply be repeated. Without transactions (the SQLite adapter's default) nothing is rolled back: the update fails with the database's error, but the order is already cancelled, the stock of the lines before the failing one is back and the rest is not, and `inventoryReduced` is already cleared, so cancelling again restores nothing more. Compare the order's lines with the products' stock and correct the rest by hand (`ecommerce.products.restoreInventory`). The plugin cannot repair this itself: the lines live in different rows, so no single statement covers them, and undoing the lines already restored would need the same failing database and could itself fail or take units another order has bought since. Creating an order does not have this gap, because a new order can be deleted again; a cancellation that half happened cannot be taken back. Use a database with transactions if this matters to you.
-- Simultaneous updates of the same order are otherwise handled by Payload and the database, not by the plugin: without transactions (the SQLite adapter's default) Payload can reject all but one of them, and an edit that was read before a cancellation and written after it can put the old status back. In both cases the order's stock and coupon use are still given back at most once, and an order left open that way still holds them.
-
-### When an order is rejected
-
-An order that is refused for its stock or its coupon fails with an `OrderRejectedError`, whether it was created with `createOrderFromCart`, the Local API, REST or the admin panel. It is a Payload `ValidationError` (HTTP 400, reported on `items` or `coupon`) whose `message` is the English reason, and it carries the cause as data, so you do not have to match on the text. `getOrderRejection(error)` returns that cause, or `undefined` for any other error:
-
-```typescript
-import { getOrderRejection } from '@xtr-dev/payload-ecommerce'
-
-try {
-  order = await ecommerce.orders.createOrderFromCart({ cartId, orderData })
-} catch (error) {
-  const rejection = getOrderRejection(error)
-  if (!rejection) throw error // not a refusal: a missing address, a failing hook, the database
-
-  if (rejection.type === 'stock') {
-    // { type: 'stock', reason: 'out_of_stock', product, variant?, requested, available? }
-    return { error: 'Some items in your cart are sold out', product: rejection.product }
-  }
-  // { type: 'coupon', reason: CouponRefusalReason, minPurchase? }
-  return { error: couponMessages[rejection.reason] }
-}
-```
-
-| `type` | `reason` | Other fields |
+| `type` | `reason` | Also on the object |
 | --- | --- | --- |
-| `stock` | `out_of_stock` | `product`: id of the product that is short. `variant`: the variant's name, when the variant has its own stock number and that is what is short. `requested`: units the order asks for, added up over its lines for that stock. `available`: units in stock when the order was checked |
-| `coupon` | a [`CouponRefusalReason`](#coupons-1), the same value `validateCoupon` gives | `minPurchase` when the reason is `min_purchase` |
+| `stock` | `out_of_stock` | `product`, `variant?`, `requested`, `available?` |
+| `line` | `unknown_variant`, `product_unavailable` (the product is not `active` or does not exist) | `product`, `variant?` |
+| `coupon` | `not_found`, `inactive`, `not_yet_valid`, `expired`, `usage_limit`, `customer_required`, `customer_limit`, `min_purchase`, `not_applicable` | `minPurchase?` |
+| `amount` | `subtotal_mismatch`: your server code passed an `orderData.subtotal` that differs from the cart's lines. Leave `subtotal` out | `expected`, `received` |
+| `cart` | `checkout_in_progress` (another `createOrderFromCart` call holds the cart), `already_ordered` (an order was made from the cart and it has not changed since) | |
 
-`available` is absent when the order passed the stock check and then lost the last units to a simultaneous order, because the number it read is out of date by then; read the product again if you want to show one. A coupon whose last use was taken the same way is rejected with `usage_limit`. `createOrderFromCart` with a `couponCode` that no coupon has is rejected with `not_found`.
+A cart rejects a new line with the same error when the product does not have the variant named, does not exist or is not `active`, and a change to its lines while it is being checked out, so `getOrderRejection` reads it from a failed `addToCart` too. A line that is already in a cart is not checked again until `createOrderFromCart`, which then rejects the order until the line is removed. Every field is described in [Order rejections](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md).
 
-The same object is on the error as `error.rejection` and `error.data.rejection`. Payload sends `data` in REST and GraphQL error responses, so a client of those can pass `errors[0]` of the response body to `getOrderRejection`. The types are exported as `OrderRejection`, `StockOrderRejection` and `CouponOrderRejection`, and the class as `OrderRejectedError`. `getOrderRejection` is the safer check of the two: `instanceof` fails when a bundler ends up with two copies of the plugin.
+## Database support
 
-The helpers `ecommerce.products.checkInventory`, `reduceInventory` (throws when stock is short) and `restoreInventory`, and `ecommerce.coupons.incrementCouponUsage` / `decrementCouponUsage` use the same atomic statements, for stock movements that are not orders. They take an optional `{ req }` as last argument to run inside a transaction.
+Taking stock, releasing it and counting a coupon use are each one conditional database statement, so two orders placed at the same moment for the last unit cannot both succeed. The plugin's tests assert this on the adapters below, on Payload 3.37 and 3.94.
 
-## Not included
+| Adapter | Atomic stock and coupon statements | Transactions | When creating or cancelling an order fails partway |
+| --- | --- | --- | --- |
+| `@payloadcms/db-postgres` | Yes | Yes | Everything is rolled back |
+| `@payloadcms/db-mongodb`, replica set named in the connection URL | Yes | Yes | Everything is rolled back |
+| `@payloadcms/db-mongodb` without a replica set | Yes | No | The plugin undoes a failed create itself. A failed cancellation can leave part of the stock unreleased |
+| `@payloadcms/db-sqlite` | Yes | No, unless the adapter is given `transactionOptions` | The same as MongoDB without a replica set |
+| Other adapters, such as Vercel Postgres and D1 | Not tested | Not tested | |
 
-- Payments, emails and shipping rates. Set `paymentStatus`, `shipping` and the like from your own integration (the demo uses @xtr-dev/payload-billing).
-- REST endpoints for carts and checkout, and React hooks or components. Call `getEcommerce(payload)` from your own server actions or route handlers, as the demo does.
+On an adapter that is not in the table, or when the stock or usage field has a custom `dbName`, the plugin can fall back to reading a number and writing it back, which can oversell under simultaneous orders. It then logs a warning that starts with `[payload-ecommerce] No atomic`. On a database without transactions the plugin logs one warning at startup. Setting the environment variable `PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING` to `true` silences it. The variable is read by `@xtr-dev/payload-tx`, not by this plugin. [Database details](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md) covers both, MongoDB's write conflicts under simultaneous orders, and how to repair a cancellation that failed partway.
 
-## Development
+## Compared with `@payloadcms/plugin-ecommerce`
 
-```bash
-# Install dependencies
-pnpm install
+Payload's own plugin differs in three ways, according to its documentation and its package at version 3.96.0:
 
-# Run demo with hot reload
-pnpm dev
+- It includes payment adapters (Stripe), a React provider with hooks, and multiple currencies. This plugin has none of those and no React dependency.
+- It creates the order and reduces stock when a payment is confirmed, and its documentation mentions no coupons and says it does not handle taxes. This plugin creates the order before the payment, takes stock at that moment, and has coupons and a `calculateTax` option.
+- It requires the exact Payload version it is released with (`"payload": "3.96.0"`). This plugin accepts Payload `^3.37.0`.
 
-# Build the plugin
-pnpm build
+## Limits and what is not included
 
-# Checks run by CI and before a release
-pnpm typecheck      # src, then the helper result types against the built declarations (dev/type-tests)
-pnpm lint
-pnpm test           # integration tests (vitest) on a temporary SQLite database
-pnpm test:mongo     # the same tests on an in-memory MongoDB replica set
-pnpm test:postgres  # the same tests on a Postgres server, see below
-pnpm test:pack      # build, pack and import every published export
+Behaviour to plan for:
 
-# The integration tests with a coverage report for src/
-pnpm test:coverage
-```
+- **A second checkout of the same cart is rejected**, with `checkout_in_progress` or `already_ordered`. A checkout that stopped halfway, for example because the process died, holds its cart for 15 minutes.
+- **Unpaid orders keep their stock** until you cancel them. See [Connecting payments](#connecting-payments).
+- **`addToCart` does not check stock.** A cart can hold more units than are in stock, and the order is then rejected.
+- **Cart prices are not frozen.** The order is priced from the products at the moment it is created, which can differ from the subtotal the customer last saw.
+- **Changing the lines or the coupon of an existing order does not adjust stock, coupon use or discount.** The admin panel allows it. Cancel the order and create a new one instead.
+- **`getUserOrders` returns the 10 newest orders** and has no paging arguments. The [helpers reference](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#order-helpers) shows the `payload.find` call for the next page.
+- **No helper merges a guest cart into a customer's cart at sign-in.** Read the guest cart and add its lines to the customer's cart yourself.
 
-`pnpm test:mongo` downloads a MongoDB server binary on its first run (`mongodb-memory-server`). The demo itself runs on MongoDB when `DATABASE_ADAPTER=mongodb` and `DATABASE_URI` (a MongoDB connection string) are set; SQLite is the default.
+Not included:
 
-`pnpm test:postgres` needs a running Postgres server and `DATABASE_URI` set to a connection string for it. The user must be allowed to create databases: each run creates three databases with a unique name and drops them afterwards, and writes nothing to the database named in the URI.
+- Payments and emails. Send emails from your payment webhook or from a queued job.
+- Shipping rates. Pass the `shipping` amount you calculated.
+- Custom endpoints for carts and checkout, and React hooks or components.
+- A currency field, multiple currencies, tax-inclusive prices and tax rates.
+- Partial refunds and partial cancellations. Releasing stock is for the whole order.
+- Low-stock alerts, backorders and stock reservations with a time limit.
+- Localized product fields. Add `localized: true` with a collection extender.
 
-```bash
-docker run --rm -d --name ecommerce-test-postgres -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:5432:5432 postgres:16
-DATABASE_URI=postgres://postgres:postgres@127.0.0.1:5432/postgres pnpm test:postgres
-docker stop ecommerce-test-postgres
-```
+## Demo, contributing and license
 
-The demo runs on Postgres the same way, with `DATABASE_ADAPTER=postgres` and `DATABASE_URI` naming the database to use.
+The [`dev` directory](https://github.com/xtr-dev/payload-ecommerce/tree/main/dev) holds a Next.js storefront built on the plugin, with payments through @xtr-dev/payload-billing's test provider. Clone the repository and run `pnpm install` and `pnpm dev` to try it. It is not a reference for the [Security](#security) rules: its cart routes send whole cart documents, with full product documents, to the browser. Start from the routes under [Checkout](#checkout).
 
-## License
+Development setup and tests are in [CONTRIBUTING.md](https://github.com/xtr-dev/payload-ecommerce/blob/main/CONTRIBUTING.md), upgrade notes in [UPGRADING.md](https://github.com/xtr-dev/payload-ecommerce/blob/main/UPGRADING.md), and issues go to [GitHub](https://github.com/xtr-dev/payload-ecommerce/issues).
 
 MIT © [xtr.dev](https://github.com/xtr-dev)
