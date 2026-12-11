@@ -5,6 +5,12 @@
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, join, posix } from 'node:path'
 import { Marked } from 'marked'
+import { createHighlighter } from 'shiki'
+
+// Code blocks are highlighted at build time, so the pages ship no highlighting JavaScript.
+const langs = ['typescript', 'tsx', 'javascript', 'json', 'bash', 'sql', 'dotenv']
+const alias = { ts: 'typescript', js: 'javascript', sh: 'bash', shell: 'bash', env: 'dotenv' }
+const highlighter = await createHighlighter({ themes: ['github-dark-default'], langs })
 
 const root = new URL('..', import.meta.url).pathname
 const dist = join(root, 'dist')
@@ -61,6 +67,11 @@ function render(md, ctx) {
       if (token.type === 'image') token.href = rewriteHref(token.href, { ...ctx, image: true })
     },
     renderer: {
+      code({ text, lang }) {
+        const name = alias[lang] ?? lang
+        if (!langs.includes(name)) return false // falls back to marked's plain <pre><code>
+        return highlighter.codeToHtml(text, { lang: name, theme: 'github-dark-default' })
+      },
       heading({ tokens, depth, text }) {
         const inner = this.parser.parseInline(tokens)
         const id = slug(text)

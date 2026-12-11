@@ -59,6 +59,8 @@ h1:hover .anchor, h2:hover .anchor, h3:hover .anchor, h4:hover .anchor { opacity
 
 code { font-family: var(--font-mono); font-size: .88em; background: var(--ink); border: 1px solid var(--line); padding: .1em .35em; }
 pre { background: var(--ink); border: 1px solid var(--line); padding: 14px 16px; overflow-x: auto; line-height: 1.5; }
+/* Shiki sets an inline background on highlighted blocks; the page's own code background wins. */
+pre.shiki { background-color: var(--ink) !important; }
 pre code { background: none; border: 0; padding: 0; font-size: 13.5px; color: #e6e6e6; }
 blockquote { margin: 18px 0; padding: 2px 16px; border-left: 3px solid var(--blue); color: var(--muted); }
 table { border-collapse: collapse; display: block; overflow-x: auto; font-size: 14.5px; margin: 18px 0; }
