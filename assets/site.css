@@ -37,7 +37,8 @@ a:hover { text-decoration-color: var(--yellow); }
 .side .pages { margin: 2px 0 10px 20px; border-left: 1px solid var(--line); }
 .side .pages a { display: block; padding: 3px 0 3px 12px; font-size: 14px; text-decoration: none; color: var(--muted); }
 .side .pages a:hover, .side .here > a { color: var(--white); }
-.side .toc a { padding-left: 24px; font-size: 13px; }
+.side .toc a { padding-left: 24px; font-size: 13px; margin-left: -1px; border-left: 2px solid transparent; }
+.side .toc a.active { color: var(--c, var(--white)); border-left-color: var(--c, var(--white)); }
 
 .doc { padding: 40px clamp(20px, 5vw, 64px) 96px; min-width: 0; max-width: 860px; }
 .eyebrow { font-family: var(--font-mono); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }

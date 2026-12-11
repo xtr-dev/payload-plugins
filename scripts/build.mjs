@@ -117,6 +117,7 @@ ${plugin ? `<link rel="icon" href="${favicon(plugin)}" type="image/svg+xml">` : 
   <aside class="side" aria-label="Plugins">${nav}</aside>
   <main class="doc">${body}</main>
 </div>
+<script src="${up}assets/toc.js" defer></script>
 </body>
 </html>
 `
