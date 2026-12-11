@@ -1,6 +1,9 @@
 {
-  "tag": "v0.9.1",
-  "version": "0.9.1",
-  "published": "2026-12-11T15:23:44Z",
-  "docs": []
+  "tag": "v0.10.0",
+  "version": "0.10.0",
+  "published": "2026-12-11T15:54:20Z",
+  "docs": [
+    "docs/refunds.md",
+    "UPGRADING.md"
+  ]
 }

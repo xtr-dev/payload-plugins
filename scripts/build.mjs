@@ -32,6 +32,14 @@ function slugger() {
  * release tag (raw.githubusercontent.com for images, so they render).
  */
 function rewriteHref(href, { plugin, release, mdPath, image }) {
+  // READMEs link to their docs with absolute GitHub URLs (relative links break on npmjs.com).
+  // A link to this plugin's own repo, at any branch or tag, is treated as a repo-root path.
+  const own = `https://github.com/${plugin.repo}/blob/`
+  if (!image && href?.startsWith(own)) {
+    const [, ...rest] = href.slice(own.length).split('/')
+    const [path, hash] = rest.join('/').split('#')
+    if (path === 'README.md' || release.docs.includes(path)) return pageFile(path) + (hash ? `#${hash}` : '')
+  }
   if (!href || /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('#') || href.startsWith('//')) return href
   const [path, hash] = href.split('#')
   const target = posix.normalize(posix.join(posix.dirname(mdPath), path)).replace(/^\.\//, '')
