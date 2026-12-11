@@ -1,7 +1,7 @@
 # xtr-dev Payload CMS plugins
 
 The combined manual for the xtr-dev [Payload CMS](https://payloadcms.com) plugins, published at
-https://xtr-dev.github.io/payload-plugins/.
+https://plugins.xtr.dev/.
 
 | Plugin | Package |
 |---|---|
