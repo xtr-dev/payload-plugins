@@ -1,8 +1,16 @@
 {
-  "tag": "v0.8.0",
-  "version": "0.8.0",
-  "published": "2026-12-11T11:19:34Z",
+  "tag": "v0.9.0",
+  "version": "0.9.0",
+  "published": "2026-12-11T18:59:52Z",
   "docs": [
-    "docs/SEEDING_WORKFLOWS.md"
+    "docs/SEEDING_WORKFLOWS.md",
+    "docs/field-policy.md",
+    "docs/http-request-step.md",
+    "docs/retries-and-timeout.md",
+    "docs/run-as.md",
+    "docs/runs.md",
+    "docs/scheduled-triggers.md",
+    "docs/transactions.md",
+    "UPGRADING.md"
   ]
 }

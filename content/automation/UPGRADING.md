@@ -1,0 +1,189 @@
+# Upgrading `@xtr-dev/payload-automation`
+
+What to do, and what behaves differently, when you move to a newer version. Newest first. Every entry names the version that introduced the change; the full list of changes per version is in [CHANGELOG.md](./CHANGELOG.md).
+
+Until 1.0, minor versions (0.x) can contain breaking changes.
+
+A schema change needs a migration on Postgres and SQLite: run `payload migrate:create`, review the file, then `payload migrate`. In development with schema push, Payload applies the change on the next start. MongoDB needs nothing unless an entry says so.
+
+## 0.9.0
+
+### Step types are registered whatever your `jobs` config looks like
+
+A Payload config with a `jobs` key but no `tasks` array (only `autoRun`, say) used to leave all of the plugin's step types unregistered, and every step failed with `The following field is invalid: Task Slug`. The plugin now adds its tasks to any `jobs` config and keeps your other settings. Nothing to do; a `tasks: []` you added as a workaround can stay or go.
+
+### The HTTP step fails on a 4xx or 5xx response
+
+**Breaking.** A response with status 400 or higher now fails an `http-request-step`, with the status as its error (`HTTP 404 Not Found`). Up to 0.8.0 the step succeeded and the workflow went on. The workflow's `errorHandling` and the step's retry policy now apply to such a response, and the step's own `retries` re-send the request after a 408, 429 or 5xx response (up to 0.8.0 only after network errors).
+
+What to change:
+
+- A workflow that expects error statuses and tests `steps.<slug>.output.status` in a later condition: set `failOnErrorStatus: false` in that step's configuration (the checkbox *Fail on error status* in the admin panel, or the key in `config` / `inputOverrides` and in `seedWorkflows`). Step documents stored before this version have no such key and fail on error statuses.
+- A failed step has no output, so the body of an error response is only available with `failOnErrorStatus: false`.
+- Workflows with `errorHandling: 'stop'` (the default) now end as `failed` where they used to complete. Look for runs that completed with a step output `status` of 400 or higher to find the workflows this affects.
+
+Details: [When the step fails](./docs/http-request-step.md#when-the-step-fails).
+
+### The HTTP step refuses internal addresses
+
+**Breaking for workflows that call services on your own network.** An `http-request-step` no longer connects to loopback, private, link-local and other non-public addresses, whether the URL names them, its host name resolves to them, or a redirect leads to them. The step fails with `Request refused: …`.
+
+What to change: list the internal services your workflows call in the new plugin option.
+
+```typescript
+workflowsPlugin({
+  httpStep: { allowInternalAddresses: ['127.0.0.1', '10.20.0.0/16', 'billing.internal'] },
+})
+```
+
+`allowInternalAddresses: true` restores the behaviour of 0.8.0 for every address. What the check covers and what it does not: [Internal addresses are blocked](./docs/http-request-step.md#internal-addresses-are-blocked).
+
+Also different, because the step now makes its requests with `node:http` instead of `fetch`:
+
+- Error texts: `Network error: connect ECONNREFUSED 203.0.113.7:443` instead of `Network error: fetch failed`.
+- `timeout` applies to each request separately, also to each of the step's `retries`.
+- A URL with credentials (`https://user:password@host/`) is sent with basic authentication; `fetch` refused such a URL.
+- A redirect to another origin is followed without credential headers, including a custom API key header. `fetch` only dropped `Authorization`, `Cookie` and `Proxy-Authorization`.
+- The request carries no `Accept-Language` and `Sec-Fetch-Mode` headers, which `fetch` added.
+
+### Credentials are replaced by `[redacted]` in stored runs
+
+Runs and step jobs used to store the input of every step as resolved, including bearer tokens and `Authorization` headers. They now store the text `[redacted]` in place of `token`, `password` and `headerValue` inside `authentication`, of credential headers inside `headers`, of an `Authorization` key anywhere, and of the password in a URL. This holds for every step type. The request is sent with the real values. No schema change.
+
+What you can notice:
+
+- An expression in a later step that reads a credential from an earlier step's input (`{{steps.login.input.authentication.token}}`) now gets `[redacted]`. Read it from where the earlier step got it instead.
+- Code that reads `stepResults[].input` of a run finds `[redacted]` in those places.
+- Runs stored before this version keep the credentials they hold. Delete those runs, or rotate the credentials, if readers of `workflow-runs` should not have them. When such a run is retried, the inputs it hands to the new run are redacted.
+- A step type whose `handler` is a module path string, or one added to `jobs.tasks` after the plugin, still has the real values on its job in `payload-jobs`; its run shows `[redacted]`.
+
+What is and is not recognised: [Credentials in stored runs](./docs/http-request-step.md#credentials-in-stored-runs).
+
+### Secret-named values in a step's configuration reach the step
+
+Up to 0.8.0 every key named `password`, `hash`, `salt`, `apiKey`, `apiKeyIndex`, `resetPasswordToken`, `resetPasswordExpiration` or `_verificationToken` was removed from a step's input, including the ones you wrote into the step's configuration. No schema change. What you can notice:
+
+- An HTTP step with `authentication: { type: 'basic', username, password }` now sends the `Authorization` header. Up to 0.8.0 the request went out without it and the step still succeeded. If the endpoint accepted the request anyway, it now gets credentials.
+- A `create-document` or `update-document` step whose `data` has a `password` (or `apiKey`) now writes it. Up to 0.8.0 creating a user this way failed with `The following field is invalid: password`, and an update left the password as it was. Check workflows whose configuration still holds such a key from an earlier attempt: it takes effect now.
+- A custom step gets these keys when its configuration has them, also when the value is an expression (`password: '{{trigger.data.secret}}'`).
+- The values are still not stored. Where the run's `stepResults[].input` and `context`, the step's job in `payload-jobs`, and `steps.<slug>.input` in later steps' expressions used to lack the key, they now have it with the text `[redacted]`. Inside a value an expression returns (`{{trigger.previousDoc}}`), the keys are still removed before the step gets it. See [Field policy](./docs/field-policy.md#why-a-policy-is-needed).
+- A task whose `handler` is a module path string, or one added to `jobs.tasks` after the plugin, still gets its input without these keys.
+
+### A failed HTTP step records its reason
+
+The `error` of a failed `http-request-step` (and of the run) is now the reason, for example `Request timeout after 30000ms` or `Network error: connect ECONNREFUSED 203.0.113.7:443`, instead of `Task handler returned a failed state`. Code or conditions that compare the error with the old text need updating.
+
+### Transaction handling comes from `@xtr-dev/payload-tx`
+
+The plugin's own code for database transactions was replaced by [`@xtr-dev/payload-tx`](https://github.com/xtr-dev/payload-tx), which is installed with the plugin ([#90](https://github.com/xtr-dev/payload-automation/pull/90)). No schema change and no change to the plugin's options or functions. What you can notice:
+
+- One warning in the log at startup when the database has no transactions (see [Databases without transactions](./docs/transactions.md#databases-without-transactions)). `PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING=true` turns it off.
+- A hook or a call (`triggerWorkflowById`, `triggerCustomWorkflow`, `retryWorkflowRun`, `runScheduledTriggers`) whose `req` still carries a transaction that the database has already ended starts no workflow: the hook logs a warning, the functions throw or return a failed result (see [A request whose transaction has already ended](./docs/transactions.md#a-request-whose-transaction-has-already-ended)). Up to 0.8.0 the workflow ran at once, also when the transaction had been rolled back.
+- A workflow that was waiting for a commit is dropped when Postgres or SQLite could not commit the transaction because a statement in it had failed. Up to 0.8.0 it ran although nothing was stored.
+- Claiming a queued run or a scheduled trigger's occurrence also moves the `updatedAt` of that `workflow-runs` or `automation-triggers` document.
+
+## 0.8.0
+
+### Workflows have a "Run as" setting, and new ones run as their author
+
+**Breaking for hosts whose admins build workflows** ([#86](https://github.com/xtr-dev/payload-automation/issues/86)). A workflow created in the admin panel, or through REST or GraphQL, runs as its author from 0.8.0 on: its document steps act with the access of the user who last saved it (see [Run As](./docs/run-as.md)). Up to 0.7.1 every workflow acted with full access.
+
+- Workflows stored before 0.8.0 keep running with full access. They have no `runAs` value, which means `system`; no data migration is needed. Runs stored before 0.8.0 have no `runAs` and `runAsUser` and ran as `system`.
+- Seeded workflows (`seedWorkflows`) run as `system` unless their definition declares `runAs: 'trigger-user'`.
+- Editing a workflow stored before 0.8.0 in the admin panel is refused until you either grant the editor `runAs.allowSystem`, or set the workflow's **Run as** to `author` or `trigger-user` in that save. The validation error on `runAs` says so. Decide which workflows need full access and grant `allowSystem` to the people who maintain them.
+- The same holds for the trigger and step documents such a workflow uses: updating one is refused (403) for a user without `allowSystem` while a workflow that runs as `system` uses it, and for anyone but the author while a workflow that runs as its author uses it (see [Trigger and step documents of a workflow](./docs/run-as.md#trigger-and-step-documents-of-a-workflow)).
+- A workflow created by your own code with `payload.create` and no `user` runs as `system`, as it did in 0.7. With a `user` (or a `req` that carries one) it runs as `author`; pass `runAs: 'system'` in `data` to keep full access.
+- Custom steps that should honour the setting must pass `getRunAs(req).access` to their Local API calls (see [Custom steps](./docs/run-as.md#run-as-in-custom-steps)). Handlers that are not changed keep acting with full access in every mode.
+- Under `author` and `trigger-user`, a task handler's `req.user` is the run-as user, not the user who fired the trigger. Under `system` it is the same as in 0.7.
+
+The database schema changes:
+
+- **Postgres and SQLite with migrations:** run `payload migrate:create` and apply the result. It adds `run_as` to `workflows` and `version_run_as` to `_workflows_v` (on Postgres with the enum types `enum_workflows_run_as` and `enum__workflows_v_version_run_as`), one `<auth collection>_id` column per auth collection to `workflows_rels` and `_workflows_v_rels` (for `runAsAuthor`), and `run_as` (enum `enum_workflow_runs_run_as`), `run_as_user_relation_to` and `run_as_user_value` to `workflow_runs`. All are nullable and no existing row is changed.
+- **Postgres and SQLite in push mode** (development): Payload adds the columns on the next start.
+- **MongoDB:** nothing to do.
+
+The author relationship points at the auth collections that are in the config when the plugin runs, plus `admin.user`. List `workflowsPlugin` after any plugin that adds an auth collection whose users should be able to author workflows. Adding or removing an auth collection later changes the `workflows_rels` columns, which needs a migration like any relationship change.
+
+### `fieldPolicy` replaces `redactFields`
+
+`fieldPolicy` ([#84](https://github.com/xtr-dev/payload-automation/issues/84)) adds allowlists and applies every rule to documents reached through relationships. `redactFields`, the option 0.7.0 introduced, keeps working. Each of its lists is a denylist:
+
+```typescript
+redactFields: { collections: { orders: ['accessToken'] }, hiddenFields: true, hideFromExpressions: true }
+// is the same as
+fieldPolicy: { collections: { orders: { deny: ['accessToken'] } }, hiddenFields: true, hideFromExpressions: true }
+```
+
+Both options can be set; denylists for the same slug are merged. A slug with an allowlist in `fieldPolicy` must not also appear in `redactFields`: that is rejected when the config is built.
+
+One behaviour changed for existing `redactFields` users: from 0.8.0 a list applies to documents of that collection wherever a workflow reaches them, including through relationships. In 0.7 it only applied to the document the plugin was handed.
+
+No schema change.
+
+## 0.7.1
+
+### Starting a workflow from code inside a transaction
+
+`triggerWorkflowById`, `triggerCustomWorkflow`, `retryWorkflowRun` and `runScheduledTriggers` called with a `req` that is part of an open database transaction (Postgres, a MongoDB replica set, SQLite with `transactionOptions`) start the workflow when that transaction has committed, and return a result with `deferred: true` and a `completion` promise ([#81](https://github.com/xtr-dev/payload-automation/issues/81); see [Calls from code inside a transaction](./docs/transactions.md#calls-from-code-inside-a-transaction)). Up to 0.7.0 such a call failed its first step on Postgres and on a MongoDB replica set, and never returned on SQLite.
+
+Code that reads `runId`, or the returned run of `retryWorkflowRun`, right after such a call must read it from `completion` instead. Calls without a `req`, with a `req` outside a transaction, or in queue mode are not affected. No schema change.
+
+## 0.7.0
+
+### Workflows triggered inside a transaction run after the commit
+
+Hosts on Postgres, on a MongoDB replica set, or on SQLite with `transactionOptions`: a workflow triggered from a collection or global hook starts when the triggering operation's transaction has committed, and not at all when it is rolled back ([#77](https://github.com/xtr-dev/payload-automation/issues/77); see [Hooks and database transactions](./docs/transactions.md#hooks-and-database-transactions)). Up to 0.6.1 such workflows failed at their first step on Postgres; on MongoDB with transactions they ran inside the hook, so steps could act on a change that was later rolled back, and a workflow on a `before*` hook ran before the change was written. No schema change.
+
+### The `position` field on workflow steps was removed
+
+**Breaking: schema change** ([#75](https://github.com/xtr-dev/payload-automation/issues/75)). Each entry of `workflows.steps` had a hidden `position` field of type `point`, left over from a visual builder that no longer exists. Nothing read it. On Postgres a `point` field is a PostGIS `geometry` column, so versions up to 0.6.1 could not create their schema on a server without the PostGIS extension.
+
+- **Postgres and SQLite with migrations:** run `payload migrate:create` and apply the result. It drops the `position` column from `workflows_steps` and `_workflows_v_version_steps`. Stored values are deleted with the column.
+- **Postgres and SQLite in push mode** (development): Payload drops the two columns on the next start and asks for confirmation because data is removed.
+- **MongoDB:** nothing to do. Values already stored stay in the documents and are ignored.
+
+Payload does not remove the PostGIS extension from a database that already has it. If nothing else in your project uses a `point` field, you can drop it yourself with `DROP EXTENSION postgis`.
+
+### Duplicate or empty step slugs are refused on save
+
+Saving a workflow in which two workflow steps share a slug, or one has an empty slug, fails with a validation error ([#78](https://github.com/xtr-dev/payload-automation/issues/78)). A workflow stored with duplicate slugs by 0.6.1 or older is not touched: it keeps running and can still be saved, until its step slugs are changed, and then they have to be unique. No schema change.
+
+### `redactFields` added
+
+New option, off by default ([#79](https://github.com/xtr-dev/payload-automation/issues/79)). See the 0.8.0 entry above for how it relates to `fieldPolicy`. No schema change.
+
+## 0.6.0
+
+### `discardRunWhen`
+
+New workflow field ([#71](https://github.com/xtr-dev/payload-automation/issues/71)). Schema change: a `discard_run_when` column on the `workflows` table and its versions table `_workflows_v`.
+
+## 0.5.0
+
+- **Breaking:** the `read-document` step returns query results under `output.docs` ([#66](https://github.com/xtr-dev/payload-automation/issues/66)).
+- **Breaking:** step retries, `errorHandling: 'retry'` and the workflow `timeout` are implemented ([#67](https://github.com/xtr-dev/payload-automation/issues/67)). Schema change: `attempts`, `last_error` and `next_retry_at` columns on the step results table of `workflow_runs`.
+- **Breaking:** the unused `triggers` plugin option was removed, and `triggerCustomWorkflow` only starts workflows with a manual trigger ([#65](https://github.com/xtr-dev/payload-automation/issues/65)).
+- Saving a global hook trigger with a hook that globals do not have is refused ([#64](https://github.com/xtr-dev/payload-automation/issues/64)).
+
+## 0.4.0
+
+- **Breaking:** with `errorHandling: 'continue'`, steps whose dependency failed are skipped instead of run ([#61](https://github.com/xtr-dev/payload-automation/issues/61)).
+- **Breaking:** the unused `WorkflowLoggingConfig` type was removed ([#41](https://github.com/xtr-dev/payload-automation/issues/41)).
+- Step results store the step's `slug` ([#63](https://github.com/xtr-dev/payload-automation/issues/63)). Schema change: a `slug` column on the step results table of `workflow_runs`. Runs stored by 0.3.0 or older have no slug on their step results; `findStepResult` and `retryWorkflowRun` with `resumeFromFailedStep` match those on the step name and on position instead.
+- Expressions of hook triggers cannot reach the live `PayloadRequest` through `trigger.req` ([#56](https://github.com/xtr-dev/payload-automation/issues/56)).
+
+## 0.3.0
+
+Scheduled (cron) triggers fire through Payload's job scheduler ([#54](https://github.com/xtr-dev/payload-automation/issues/54)). Schema change: scheduled triggers add `timezone` and `last_fired_at` to `automation-triggers`, and the scheduled task makes Payload add its `payload-jobs-stats` global.
+
+## 0.2.0
+
+**Breaking:** `triggerWorkflowById` resolves with `status: 'failed'` and the failed run's id instead of throwing once a run exists, and refuses disabled workflows ([#53](https://github.com/xtr-dev/payload-automation/issues/53)).
+
+## 0.1.0
+
+- The automation collections can only be used by users who can access the admin panel ([#24](https://github.com/xtr-dev/payload-automation/issues/24)).
+- Webhook triggers are served through an endpoint that requires the trigger's secret ([#15](https://github.com/xtr-dev/payload-automation/issues/15)). Schema change: the `webhook_secret_hash` column on `automation_triggers`.
+- **Breaking:** the runtime trigger and execution types are exported from the main entry ([#35](https://github.com/xtr-dev/payload-automation/issues/35)).
+
+Release notes from before 0.1.0 are in [changelog/HISTORY.md](./changelog/HISTORY.md).

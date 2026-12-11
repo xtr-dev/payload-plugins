@@ -1,6 +1,10 @@
 {
-  "tag": "v0.1.1",
-  "version": "0.1.1",
-  "published": "2026-12-11T14:50:37Z",
-  "docs": []
+  "tag": "v0.2.0",
+  "version": "0.2.0",
+  "published": "2026-12-11T16:40:26Z",
+  "docs": [
+    "docs/sql.md",
+    "docs/testing.md",
+    "INTERNALS.md"
+  ]
 }

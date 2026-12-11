@@ -2,274 +2,596 @@
 
 [![npm version](https://img.shields.io/npm/v/@xtr-dev/payload-mailing.svg)](https://www.npmjs.com/package/@xtr-dev/payload-mailing)
 
-Template-based email for PayloadCMS 3.x — templates, layouts, scheduling, and
-job-queue processing, all through Payload collections you already know.
+A PayloadCMS plugin for transactional email. Editors write email templates in
+the admin panel, your code sends them with one function call, and every email
+is stored in a collection with its status, so you can see what was sent, what
+failed and why.
+
+It sits on top of the [email adapter](https://payloadcms.com/docs/email/overview)
+you already configured for Payload and adds:
+
+- an `email-templates` collection with a rich-text editor, variables such as
+  `{{ firstName }}` ([LiquidJS](https://liquidjs.com/) syntax) and a live preview;
+- an `emails` collection that records every email with its status and last error;
+- background sending through Payload's job queue, with retries after a failed send;
+- scheduled sends, and optional layouts: HTML from the plugin config that
+  wraps every template body, for a shared header and footer.
+
+It is meant for mail that your application sends because something happened,
+such as a welcome mail, an order confirmation or an invitation. One email is
+one message, to one address or to a few with `cc` and `bcc`. It is not a
+newsletter tool: it has no subscriber lists, unsubscribe handling, rate
+limiting, or bounce and open tracking. Payload's own forgot-password and
+verification mails do not go through it unless you add a
+[recipe](https://github.com/xtr-dev/payload-mailing/blob/main/docs/recipes.md#payloads-own-auth-emails).
+
+```typescript
+import { sendEmail } from '@xtr-dev/payload-mailing'
+
+// Stores the email and queues a job. Your job runner runs the job, which sends it.
+await sendEmail(payload, {
+  template: { slug: 'welcome', variables: { firstName: 'Ada' } },
+  data: { to: 'ada@example.com' }, // fields of the stored email: to, cc, scheduledAt, ...
+})
+```
 
 > **v0.x** — minor versions may contain breaking changes until 1.0.
 
-## Install
+**Contents:** [Requirements](#requirements) · [Quick start](#quick-start) ·
+[Sending email](#sending-email) · [Templates](#templates) ·
+[Running the queue](#running-the-queue) ·
+[Access and security](#access-and-security) · [Limits](#limits) ·
+[Reference](#reference) · [Troubleshooting](#troubleshooting)
+
+The repository's docs cover
+[templates](https://github.com/xtr-dev/payload-mailing/blob/main/docs/templates.md),
+[recipes](https://github.com/xtr-dev/payload-mailing/blob/main/docs/recipes.md),
+[options and exports](https://github.com/xtr-dev/payload-mailing/blob/main/docs/reference.md),
+[collection fields](https://github.com/xtr-dev/payload-mailing/blob/main/docs/collections.md)
+and [`ScheduleEmailTask`](https://github.com/xtr-dev/payload-mailing/blob/main/docs/schedule-email-task.md),
+a Payload task that calls `sendEmail` from a workflow.
+
+## Requirements
+
+PayloadCMS ^3.37.0 · Node.js ^18.20.2 || >=20.9.0
+
+- **Peer dependencies:** `payload` and `@payloadcms/richtext-lexical`. The
+  template content field is a Lexical editor, even if your app uses another
+  editor. `@payloadcms/ui` and `react` are optional and only needed for the
+  admin preview.
+- **Email adapter:** any, for example `@payloadcms/email-nodemailer`.
+- **Database:** Payload's Postgres, SQLite or MongoDB adapter. The tests of
+  claiming and transactions run on SQLite, Postgres 16 and a MongoDB 7
+  replica set, the rest of the suite on SQLite. Another adapter has a weaker
+  guarantee against double sends (see [Delivery guarantees](#delivery-guarantees)).
+- **Template engines:** LiquidJS is the default and Mustache is an
+  alternative. Both packages are installed with the plugin by default.
+
+## Quick start
+
+These steps end with a sent email that you can see in the admin panel. The
+commands use pnpm. With npm, use `npm install` and `npx payload`.
+
+**1. Install** the plugin and an email adapter:
 
 ```bash
-pnpm add @xtr-dev/payload-mailing @payloadcms/richtext-lexical
+pnpm add @xtr-dev/payload-mailing @payloadcms/email-nodemailer
 ```
 
-`@payloadcms/richtext-lexical` is a required peer dependency: the templates
-collection uses it as the default rich-text editor. If your app already uses
-the Lexical editor (Payload's default), you have it installed already.
-
-## Quick Start
-
-Add the plugin plus an [email adapter](https://payloadcms.com/docs/email/overview):
+**2. Configure** the email adapter, a job runner and the plugin in your
+Payload config. A job runner is whatever executes Payload's queued jobs. Here
+it is `autoRun`, a cron inside the server process. To try this without an
+SMTP server, leave `email` out: Payload then logs each email and delivers
+nothing, and the plugin still marks the email as sent.
 
 ```typescript
-import { buildConfig } from 'payload'
-import { mailingPlugin } from '@xtr-dev/payload-mailing'
 import { nodemailerAdapter } from '@payloadcms/email-nodemailer'
+import { mailingPlugin } from '@xtr-dev/payload-mailing'
+import { buildConfig, type Access } from 'payload'
+
+// Replace this with your own staff check. Boolean(user) lets every logged-in
+// user in, which is only right when all your accounts are staff.
+const isStaff: Access = ({ req: { user } }) => Boolean(user)
 
 export default buildConfig({
-  email: nodemailerAdapter({ defaultFromAddress: 'noreply@yoursite.com', transport: { /* SMTP */ } }),
+  // ...your db, editor, secret and collections
+  email: nodemailerAdapter({
+    defaultFromAddress: 'noreply@example.com',
+    defaultFromName: 'Example',
+    transportOptions: {
+      host: process.env.SMTP_HOST,
+      port: Number(process.env.SMTP_PORT) || 587,
+      auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+    },
+  }),
+  jobs: {
+    // Every minute, runs up to 10 jobs (Payload's default `limit`) from the
+    // queue 'default', where the plugin puts its jobs. One job sends one
+    // email. Needs a server that stays running.
+    autoRun: [{ cron: '* * * * *', queue: 'default' }],
+  },
   plugins: [
     mailingPlugin({
-      defaultFrom: 'noreply@yoursite.com',
+      defaultFrom: 'noreply@example.com', // sender of emails that set no `from`
+      defaultFromName: 'Example',
+      strictTemplates: true, // sendEmail throws on a template with a syntax error
       collections: {
-        // Required — collections deny all access by default. See "Access Control".
-        // Grant staff only: sent emails contain sign-in links and other per-recipient secrets.
-        emails: { access: { read: ({ req: { user } }) => user?.role === 'admin' } },
-        templates: { access: { read: ({ req: { user } }) => user?.role === 'admin' } },
+        emails: { access: { read: isStaff } },
+        templates: { access: { read: isStaff, create: isStaff, update: isStaff, delete: isStaff } },
       },
     }),
   ],
 })
 ```
 
-This adds two collections under a **Mailing** admin group: `email-templates`
-(author templates) and `emails` (delivery + status tracking).
+Four things in this config are easy to get wrong:
 
-## Access Control
+- Both collections deny every operation until you grant it, so without the
+  `access` entries nobody sees them in the admin panel. Sent emails contain
+  sign-in links and other secrets: grant access to staff only. `sendEmail`
+  needs no grant, because it uses the Local API. See
+  [Access and security](#access-and-security).
+- Without `defaultFrom`, the plugin uses the adapter's default sender. An
+  email with no sender at all fails with `Email from field is required`.
+- Without `autoRun` or another job runner an email stays `pending`. A
+  serverless host cannot use `autoRun`. See
+  [Recommended production setup](#recommended-production-setup).
+- `strictTemplates` is `false` by default, to stay compatible with earlier
+  releases. A template with a syntax error is then sent with the broken tags
+  visible, and only the server log has the error.
 
-**The mailing collections deny every operation by default.** Payload's built-in
-default grants access to *any* authenticated user, which in an app with
-front-end/non-admin users would expose email content, recipients, and templates.
-Until you grant access explicitly, no one can read or manage these collections
-via the REST/GraphQL API or admin panel — but sending still works, since the
-plugin sends through Payload's Local API (which bypasses access control).
+**3. Regenerate the import map and types.** The template preview needs an
+import map entry, and the types command adds `Email` and `EmailTemplate` to
+your `payload-types.ts`. The dev server regenerates the import map itself, so
+the first command is only needed before a production build.
 
-Grant access via the collection overrides. Your functions are merged **on top
-of** the deny-all default, so any operation you don't set stays denied:
-
-```typescript
-mailingPlugin({
-  collections: {
-    emails: {
-      access: {
-        read:   ({ req: { user } }) => user?.role === 'admin',
-        create: ({ req: { user } }) => user?.role === 'admin',
-        update: ({ req: { user } }) => user?.role === 'admin',
-        delete: ({ req: { user } }) => user?.role === 'admin',
-      },
-    },
-    // templates: { access: { … } }
-  },
-})
+```bash
+pnpm payload generate:importmap
+pnpm payload generate:types
 ```
 
-Keep `emails` staff-only. Each sent email stores its `variables` and rendered
-body, which often hold sign-in links, confirmation links and one-time codes, so
-granting `read` to every signed-in user lets any account take over another.
-Granting `create` lets any account send mail from your domain. Your app's own
-code sends through `sendEmail` (Local API) and needs no access rule.
+**4. Migrate**, if you use Postgres or SQLite with migrations. The plugin adds
+its two collections, and enables Payload's `payload-jobs` collection if your
+app did not use jobs yet. With schema push, and on MongoDB, skip this step.
 
-`access` is the standard [Payload access control](https://payloadcms.com/docs/access-control/collections)
-API. The same override object also accepts custom `fields`, `hooks`, `admin`, etc.
+```bash
+pnpm payload migrate:create mailing && pnpm payload migrate
+```
 
-## Sending Email
+**5. Create a template.** Start the app, log in to the admin panel and open
+**Mailing → Email Templates → Create New**. Enter the name `Welcome`, the
+slug `welcome`, the subject `Welcome, {{ firstName }}` and the content
+`Hello {{ firstName }}, your account is ready.` Put `{"firstName": "Ada"}` in
+**Sample Variables** to see the rendered email in the preview, then save.
+
+**6. Send it.** `sendEmail` works in any server-side code that has the
+`payload` instance. In a collection hook, also pass the hook's `req` (see
+[Sending from a hook](#sending-from-a-hook)). For this trial, add a route
+handler at `src/app/send-test/route.ts`, or `app/send-test/route.ts` without
+a `src` folder, and call it with `curl -X POST http://localhost:3000/send-test`:
 
 ```typescript
+import config from '@payload-config'
 import { sendEmail } from '@xtr-dev/payload-mailing'
+import { getPayload } from 'payload'
 
-// From a template
-await sendEmail(payload, {
-  template: { slug: 'welcome-email', variables: { firstName: 'John' } },
-  data: {
-    to: 'user@example.com',
-    scheduledAt: new Date(Date.now() + 3600_000), // optional: send later
-    priority: 1,                                   // optional: 1 = highest
-  },
-})
-
-// Or with your own content
-await sendEmail(payload, {
-  data: { to: 'user@example.com', subject: 'Hi', html: '<h1>Hi</h1>' },
-})
-```
-
-Emails are queued and sent in the background (see [Jobs](#jobs)). Pass
-`processImmediately: true` to send synchronously, or `queue` to route a single
-send's job onto a named queue (e.g. `'high'`) instead of the plugin's `queue`
-option.
-
-With `processImmediately`, `sendEmail` resolves (with the `sent` email) only
-when the email actually went out. If the email was created and queued but not
-sent inline (the delivery failed, e.g. your SMTP server is down, or the job
-could not be run), `sendEmail` throws an `ImmediateProcessingError`. The email is
-not lost: it is back to `pending` and is retried by your job runner after
-`retryDelay`, like any failed send (see [Jobs](#jobs)). The error's `email`
-(with its current `status` and `error`) and `jobId` tell you which email it was.
-If "queued is fine" for your caller, catch the error and treat the send as
-queued instead of failed:
-
-```typescript
-import { ImmediateProcessingError, sendEmail } from '@xtr-dev/payload-mailing'
-
-try {
-  await sendEmail(payload, { template: { slug: 'invite' }, data: { to }, processImmediately: true })
-} catch (error) {
-  if (!(error instanceof ImmediateProcessingError)) throw error
-  // Created and queued, not lost: error.email.id will be retried by the queue.
+// Demo only: anyone who can reach this URL triggers an email. Delete the file afterwards.
+export async function POST() {
+  const payload = await getPayload({ config })
+  const email = await sendEmail(payload, {
+    template: { slug: 'welcome', variables: { firstName: 'Ada' } },
+    data: { to: 'ada@example.com' },
+  })
+  return Response.json({ id: email.id, status: email.status }) // status: 'pending'
 }
 ```
 
-Any other error (validation, template, database) means no email was created.
-If that inline try was the email's last allowed attempt (`retryAttempts: 1`),
-`error.email.status` is `failed` and it is not retried. An email with a future
-`scheduledAt` is not sent inline and does not throw; it stays `pending` until
-it is due.
+**7. Check the result.** Open **Mailing → Emails**. The email is listed as
+`Pending` and changes to `Sent` within a minute. Payload starts the `autoRun`
+cron at the first admin or API request after the server started, so opening
+the admin panel starts it. The recipient gets the subject `Welcome, Ada`, the
+HTML body `<p>Hello Ada, your account is ready.</p>` and the same sentence as
+plain text. Before you deploy, read
+[Recommended production setup](#recommended-production-setup).
+
+## Sending email
+
+`sendEmail(payload, options)` renders the template, creates a document in the
+`emails` collection and queues a job that sends it. It returns as soon as the
+email is stored. Because the template is rendered at that moment, a later
+edit of the template does not change emails that are already queued.
+
+```typescript
+// One message to both addresses, with sales in cc, sent in an hour.
+await sendEmail(payload, {
+  template: { slug: 'order-shipped', variables: { orderNumber: 'A-1001' } },
+  data: {
+    to: ['ada@example.com', 'bob@example.com'],
+    cc: 'sales@example.com',
+    scheduledAt: new Date(Date.now() + 3600_000),
+  },
+})
+
+// With your own content, no template
+await sendEmail(payload, { data: { to: 'ada@example.com', subject: 'Hi', html: '<h1>Hi</h1>', text: 'Hi' } })
+```
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `template` | `{ slug: string; variables?: Record<string, any> }` | none | Renders the stored template with this slug. Its subject, HTML and text replace any `subject`, `html` and `text` in `data`. |
+| `data` | object | none | Fields of the `emails` document to create. See the next table. |
+| `req` | `PayloadRequest` | none | The request of the operation this send belongs to. The email then joins that request's database transaction. See [Sending from a hook](#sending-from-a-hook). |
+| `processImmediately` | `boolean` | `false` | Send before returning, without waiting for the job runner. If the delivery fails, `sendEmail` throws an `ImmediateProcessingError` (exported by the package), and the email stays stored with a retry job that the job runner has to run. See [synchronous sends](https://github.com/xtr-dev/payload-mailing/blob/main/docs/reference.md#synchronous-sends). |
+| `queue` | `string` | the plugin option `queue` (`'default'`) | Job queue for this one email and its retries. Your job runner has to run that queue too. |
+
+Fields in `data`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `to` | `string \| string[]` | Required. One address, a comma-separated string, or an array. All addresses get the same message and see each other. |
+| `cc`, `bcc` | `string \| string[]` | Same forms as `to`. |
+| `from` | `string` | Sender address. Defaults to the plugin option `defaultFrom`, and without that to the email adapter's `defaultFromAddress`. |
+| `fromName` | `string` | Sender display name. Only used together with `from`. An email without `from` gets the default sender and its name. Line breaks become spaces and control characters are removed. |
+| `replyTo` | `string` | One reply-to address. |
+| `subject`, `html` | `string` | Both required when you send without a template. |
+| `text` | `string` | Plain-text body. Without a template it is not derived from `html`: an email sent without `text` has no text part. |
+| `scheduledAt` | `Date \| string` | Earliest send time, as a `Date` or an ISO 8601 string. |
+
+Addresses must be plain, such as `ada@example.com`. `sendEmail` throws on the
+`Name <address>` form and on a domain without a dot, such as
+`user@localhost`. Fields that you [added to the collection](#collection-overrides-and-status-hooks)
+can be passed in `data` too, and `sendEmail<Email>(...)` with your generated
+`Email` type checks them.
+
+### Return value and errors
+
+`sendEmail` resolves with the created email document. Its `status` is
+`pending`, or `sent` after a `processImmediately` send. It throws a plain
+`Error`, and creates no email, in these cases:
+
+| Case | Message |
+| --- | --- |
+| `to` is missing or empty | `Field "to" is required for sending emails` |
+| An address is invalid | `Invalid email addresses: <addresses>` |
+| The template slug does not exist | `Template not found: <slug>` |
+| A variable that the template marks as required is missing, `null` or `''` | `Missing required template variable(s) for template "<slug>": <names>` |
+| `subject` or `html` is missing in a send without a template | `Fields "subject" and "html" are required when sending direct emails without a template` |
+| The plugin is not in the Payload config | `Mailing plugin not initialized. ...` |
+
+With `strictTemplates: true` it also throws a `TemplateRenderError` (exported
+by the package) when the template does not render. A failed delivery does
+not make `sendEmail` throw, because the delivery happens later in a job. The
+email is retried, and the outcome is on the email document (`status`, `error`).
+
+### Sending from a hook
+
+A hook runs inside the database transaction of the operation that fired it.
+Pass the hook's `req` to make the email part of that transaction. This hook
+on an `orders` collection with an `email` field sends a `receipt` template:
+
+```typescript
+import type { CollectionAfterChangeHook } from 'payload'
+
+const sendReceipt: CollectionAfterChangeHook = async ({ doc, operation, req }) => {
+  if (operation !== 'create') return doc
+  await sendEmail(req.payload, {
+    template: { slug: 'receipt', variables: { order: doc } }, // {{ order.total }} in the template
+    data: { to: doc.email },
+    req,
+  })
+  return doc
+}
+```
+
+The email and its job are stored when the operation commits and are gone when
+it rolls back, so nothing is sent for an order that was never stored. With
+`processImmediately` as well, `sendEmail` resolves with the `pending` email
+and the send happens right after the commit. A failed delivery is then
+logged and retried, not thrown.
+
+Without `req`, the email is stored on its own and is sent even when the
+operation around it rolls back. The same happens on a database without
+transactions (SQLite by default, MongoDB without a replica set), where the
+plugin logs one warning at startup.
 
 ## Templates
 
-Author templates in the admin (**Mailing → Email Templates**): a `slug`,
-`subject`, rich-text `content`, and optional declared `variables`. Reference
-data with `{{ }}`, e.g. `Hello {{ user.name }}!` or
-`{{ createdAt | formatDate: "long" }}`.
+A template has a **Name**, a unique **Slug** that your code refers to, a
+**Subject**, rich-text **Content** that becomes an HTML body and a plain-text
+body, and an optional list of declared **Variables**.
 
-- **Engines** — set `templateEngine` to `liquidjs` (default), `mustache`, or
-  `simple`, or supply `templateRenderer: (tpl, vars) => string` for your own.
-- **Escaping** — HTML-body variables are HTML-escaped by default (opt out with
-  LiquidJS `{{ x | raw }}` / Mustache `{{{ x }}}`); subject and text are verbatim.
-  LiquidJS `{% echo x %}` is escaped the same way as `{{ x }}`, literals
-  included; write `{% echo x | raw %}` for intentional HTML. Use `| raw` only
-  on values you trust. This needs `liquidjs` 10.30.1 or newer, which the
-  plugin installs; older versions wrote `echo` output unescaped.
-- **HTML vs. text values** — wrap a variable in `perPart({ html, text })` to give
-  the HTML body one value and the plain-text body (and subject) another, e.g. a
-  link button as markup in HTML and as `Log in: https://…` in text. The HTML
-  value is still escaped unless you use `| raw` / `{{{ }}}`.
-- **Links** — rich-text link URLs can hold variables, e.g. `{{siteUrl}}/account`
-  or `{{resetUrl}}`. Leave out spaces inside the braces (the link field rejects
-  URLs with spaces). The value is HTML-escaped but its scheme is not checked, so
-  pass only trusted URLs.
-- **Filters** (LiquidJS) — `formatDate` (`"short"`, `"long"` or default),
-  `formatCurrency` and `capitalize`. Set `locale` (e.g. `'nl-NL'`), `currency`
-  (e.g. `'EUR'`) and `timeZone` (e.g. `'Europe/Amsterdam'`) in the plugin
-  config, or override per use: `{{ d | formatDate: "long", "nl-NL" }}`,
-  `{{ total | formatCurrency: "EUR", "nl-NL" }}`.
-- **Required variables** — mark declared variables Required and a send missing
-  one is rejected *before it's queued*. Dotted names such as `user.name` are
-  checked as nested paths. Opt-in; declare nothing to skip checks.
+Write variables as `{{ name }}` in the subject, the content and link URLs.
+With LiquidJS, nested values (`{{ user.name }}`), `{% if %}`, `{% for %}` and
+filters work too. A variable that was not passed renders as an empty string,
+unless the template lists it under **Variables** as **Required**. Then
+`sendEmail` throws. Saving a template does not check its syntax. With
+`strictTemplates: true` the preview shows the error.
 
-Render without sending: `renderTemplate(payload, slug, vars)` →
-`{ html, text, subject }`.
+What happens to a variable's value depends on where it lands:
 
-## Layouts
+| Where | What happens |
+| --- | --- |
+| HTML body | HTML-escaped. `{{ value \| raw }}` inserts it as markup, so use that only for values your own code produced. |
+| Plain-text body | Inserted as is. |
+| Subject | Inserted as is. Line breaks become spaces when the email is handed to the adapter, so a value cannot add headers. |
+| Link URL, such as `{{link}}` | HTML-escaped. A value with the scheme `javascript:`, `data:` or `vbscript:` is refused. Other schemes are not checked. |
 
-Define reusable wrappers once and inject a template's body at `{{ content }}`:
+**A link URL from user input still needs a check of your own.** When the
+content has a link to `{{link}}` and the value is `javascript:alert(1)`, the
+link is rendered with `href="#"` and the error is logged. With
+`strictTemplates: true`, `sendEmail` throws a `TemplateRenderError` instead
+and no email is created. The same goes for `data:` and `vbscript:` URLs,
+however they are capitalised or padded with whitespace. Every other URL is
+used as it is, including one to a site you did not expect. Check a URL that
+your code did not build before you pass it. Here `input` is such a URL and
+`share` a template with that link:
 
 ```typescript
-mailingPlugin({
-  layouts: {
-    branded: { html: `<html><body><main>{{ content }}</main></body></html>` },
-  },
-  defaultLayout: 'branded', // applied to templates that don't pick their own
+const url = new URL(input) // throws on a malformed or relative URL
+if (url.protocol !== 'https:') throw new Error('Unexpected link scheme')
+await sendEmail(payload, {
+  template: { slug: 'share', variables: { link: url.href } },
+  data: { to: 'ada@example.com' },
 })
 ```
 
-Templates then get a **Layout** select (with **Use default** / **None**). Layout
-variables are always HTML-escaped; `content` is injected without double-encoding.
-Fully opt-in — with no layouts, templates render exactly as before.
+Do not use the exported `safeUrl(url)` for this. It returns an HTML-escaped
+URL, or `#` when the scheme is not `http:`, `https:` or `mailto:`, and is
+meant for an `href` in HTML that you build yourself. As a variable its result
+is escaped a second time, so `&` arrives as `&amp;amp;`.
 
-## Jobs
-
-The plugin registers its `process-email` task automatically. Sending (or
-creating an `emails` doc) queues one job per email on the plugin's `queue`,
-delayed until `scheduledAt` when set. You need a job **runner**: Payload's
-`jobs.autoRun` cron for that queue, or your own `payload.jobs.run()` calls.
-
-Emails move through `pending → processing → sent / failed`. A send error puts
-the email back to `pending` and queues a new `process-email` job (on the same
-queue) that runs once `retryDelay` has passed, so your job runner retries it
-without extra code. After `retryAttempts` tries (default `3`) the email is
-marked `failed` and is not sent again unless you ask for it with
-`retryFailedEmails(payload)`.
-`processEmails(payload)` sends up to 50 due `pending` emails per call (highest
-priority, then oldest first, skipping emails whose last failed try is more
-recent than `retryDelay`); call it from a scheduled task if you don't run a job
-runner, or as a safety net. An email is only ever sent by the run that claims
-it, so a retry job and `processEmails` never both send it. An email left
-`processing` by a crashed process is released by `processEmails` /
-`retryFailedEmails` once `processingTimeout` has passed, as a failed attempt.
-
-`processAllEmails(payload)` is the one call to put on a schedule: it runs
-`processEmails`, then retries `failed` emails that are below `retryAttempts`
-again (which only happens after you raise that option). Emails that used up
-their attempts stay `failed` and are skipped on every later run.
-
-To queue an email from a Payload job or workflow, register the
-`schedule-email` task from the `/tasks` subpath:
+A layout wraps the rendered body of every template that uses it. The body is
+placed at `{{ content }}`:
 
 ```typescript
-import { ScheduleEmailTask } from '@xtr-dev/payload-mailing/tasks'
-
-export default buildConfig({ jobs: { tasks: [ScheduleEmailTask] } })
-
-await payload.jobs.queue({ task: 'schedule-email', input: { to: 'user@example.com', templateSlug: 'welcome' } })
+mailingPlugin({
+  // ...the options from the quick start
+  layouts: {
+    branded: { html: '<html><body>{{ content }}<p>Example Ltd.</p></body></html>' },
+  },
+  defaultLayout: 'branded', // for every template that does not choose another layout
+})
 ```
 
-## Options
+[docs/templates.md](https://github.com/xtr-dev/payload-mailing/blob/main/docs/templates.md)
+has the rest: escaping in full, `perPart` (a variable with one value for the
+HTML body and another for the text body), the `formatDate` and
+`formatCurrency` filters, the Mustache and custom engines, and the preview.
 
-| Option | Description |
+## Running the queue
+
+An email is `pending` until it is sent, `processing` during a send, `sent`
+once the email adapter accepted the message, and `failed` when every allowed
+attempt failed. Its `error` field holds the last error.
+
+Creating an email queues one `process-email` job on the queue named by the
+plugin option `queue` (default `'default'`), delayed until `scheduledAt` when
+that is set. When a send fails, the email goes back to `pending` and a new
+job is queued for `retryDelay` later (default 5 minutes). After
+`retryAttempts` attempts (default 3) the email is `failed` and is left alone.
+
+A job runner covers sending and retries, but not a crash. If the process dies
+in the middle of a send, the email stays `processing` and no job picks it up
+again. `retryFailedEmails` releases an email that has been `processing` for
+longer than `processingTimeout` (default 15 minutes). It counts the
+interrupted send as a failed attempt and queues a retry job. All three are
+[plugin options](#reference).
+
+An email can also be `pending` without a job, for example when queueing the
+job failed on a database without transactions. `retryFailedEmails` queues a
+new job for a `pending` email that is due, has no job that can still run, and
+was last written more than a minute ago. Overlapping calls queue one job.
+
+### Recommended production setup
+
+Run a job runner for the plugin's queue, and call `retryFailedEmails` from a
+scheduled route.
+
+```typescript
+// payload.config.ts: the job runner, on a server that stays running.
+// `limit` raises the 10 jobs per minute of the quick start to 100.
+//   jobs: { autoRun: [{ cron: '* * * * *', queue: 'default', limit: 100 }] },
+
+// src/app/cron/mailing/route.ts
+import config from '@payload-config'
+import { retryFailedEmails } from '@xtr-dev/payload-mailing'
+import { getPayload } from 'payload'
+
+export async function GET(request: Request) {
+  const secret = process.env.CRON_SECRET
+  if (!secret || request.headers.get('authorization') !== `Bearer ${secret}`) {
+    return new Response('Unauthorized', { status: 401 })
+  }
+  const payload = await getPayload({ config })
+  // Releases emails that a crash left in `processing`, and queues a job for
+  // pending emails that have none. Keep the option: without it, every call
+  // also resends emails that failed for good.
+  await retryFailedEmails(payload, { onlyWithAttemptsLeft: true })
+  return Response.json({ ok: true })
+}
+```
+
+Set `CRON_SECRET` to a long random value and call the route on a schedule,
+for example every 15 minutes with
+`curl -H "Authorization: Bearer $CRON_SECRET" https://example.com/cron/mailing`.
+The interval only decides how long a stuck email waits after
+`processingTimeout`, or a `pending` email without a job waits for a new one,
+and calls may overlap. The route calls the Local API,
+which skips access control, so the check in the handler is its only protection.
+
+**Serverless hosts** have no process that stays running, so leave `autoRun`
+out and let the same route run the jobs. Add
+`await payload.jobs.run({ queue: 'default', limit: 100 })` after the
+`retryFailedEmails` call and schedule the route every minute.
+[Vercel Cron](https://vercel.com/docs/cron-jobs/manage-cron-jobs#securing-cron-jobs)
+sends the `Authorization: Bearer` header by itself when the project has a
+`CRON_SECRET` environment variable.
+
+### Which function to call
+
+| Call | What it does | When |
+| --- | --- | --- |
+| `retryFailedEmails(payload, { onlyWithAttemptsLeft: true })` | Releases emails stuck in `processing`, and queues a job for due `pending` emails that have none. Also retries `failed` emails that have attempts left, which happens only after you raise `retryAttempts`. Sends no `pending` emails itself. | On a schedule, next to a job runner, as in the route above. |
+| `processAllEmails(payload)` | Does what the first row does, and sends up to 50 due `pending` emails itself. An email is due when its `scheduledAt` and its retry delay have passed. | On a schedule when you have no job runner at all. The queued jobs are then never run and stay in `payload-jobs`. |
+| `retryFailedEmails(payload)` | Gives up to 20 `failed` emails one more attempt, including those that used all their attempts. | By hand, after you fixed the cause, such as an outage at the mail provider. Never on a schedule: it would resend a permanently failing email on every call. |
+
+### Delivery guarantees
+
+Before each send attempt, the job or function call claims the email by
+changing `pending` to `processing` in one conditional database statement.
+When several jobs and calls of the functions above reach the same email at
+the same moment, one of them sends it and the others skip it.
+
+An email is still sent twice when the message was delivered and the email was
+not recorded as `sent`:
+
+- **The process stops after the adapter accepted the message**, through a
+  crash, a deploy or a serverless timeout. The email stays `processing`,
+  `retryFailedEmails` releases it, and the retry sends it again. A send that
+  takes longer than `processingTimeout` is released the same way, so keep
+  that option above your slowest send.
+- **The database refuses the write of `sent`**, also after two more tries.
+  The email stays `processing` and is released and sent again, as in the
+  first case. A hook that you added to the emails collection does not cause
+  this when it throws: the plugin logs the error and records `sent` without
+  running hooks. A failed write of `sent` never counts as a failed attempt.
+- **Someone sets a `sent` email back to `pending`**, which needs
+  `emails.update` access.
+- **The database adapter is not Payload's Postgres, SQLite or MongoDB
+  adapter.** The claim is then a read followed by a write, and two jobs or
+  calls that start together can both send.
+
+An email is not sent at all when every attempt failed. It is then `failed`
+with the last error. With `retryAttempts: 1` nothing is retried: no email is
+sent twice by a retry, and an email whose send was interrupted by a crash
+ends as `failed`.
+
+### Throughput and priority
+
+One `autoRun` entry runs at most `limit` jobs per tick, 10 by default, and
+one job sends one email. Raise `limit`, as the production example does, or
+run the cron more often. The plugin has no rate limit of its own.
+
+`data.priority` (default `5`, `1` is the most urgent) has no effect with a
+job runner, which runs jobs in the order they were queued. Only
+`processAllEmails` uses it: lowest number first, oldest first among equals.
+
+## Access and security
+
+Both collections deny `read`, `create`, `update` and `delete` to everyone by
+default, where Payload's own default would allow any logged-in user. Your
+`access` functions are merged over that default per operation, so an
+operation you do not mention stays denied. This only concerns the admin
+panel and the REST and GraphQL APIs. `sendEmail` and the plugin's own code
+use the Local API, which skips access control.
+
+| Grant | Consequence |
 | --- | --- |
-| `defaultFrom` / `defaultFromName` | Default sender for emails that don't set one. |
-| `retryAttempts` | Maximum send attempts per email (default `3`). The attempt that reaches it marks the email `failed`; automatic retries and `processAllEmails` then leave it alone. |
-| `retryDelay` | Wait (ms) after a failed send before it is retried (default `300000`). |
-| `processingTimeout` | Time (ms) after which an email stuck in `processing` (its process crashed mid-send) is released for a retry (default `900000`). Keep it above your slowest send: a send still running past it may go out twice. |
-| `queue` | Job queue name (default `'default'`). A single `sendEmail` call can override it with its own `queue` option. |
-| `templateEngine` | `'liquidjs'` \| `'mustache'` \| `'simple'`. |
-| `templateRenderer` | Custom `(tpl, vars) => string \| Promise<string>`. |
-| `strictTemplates` | `true` makes a template parse/render error throw a `TemplateRenderError` (so `sendEmail` rejects) instead of falling back to plain `{{ name }}` substitution. Default `false`. |
-| `layouts` / `defaultLayout` | Named layout wrappers and the default one. |
-| `locale` / `currency` / `timeZone` | Defaults for the `formatDate` / `formatCurrency` filters (otherwise en-US / USD / server time zone). |
-| `adminPreview` | Live in-admin render preview; `true` by default. Set `false` to skip it (and the `payload generate:importmap` step). |
-| `collections` | Rename (`'slug'`) or override (`{ access, fields, … }`) the emails/templates collections. |
-| `beforeSend` | `(options, email) => options` hook to mutate the send just before delivery. |
-| `resolveInternalLink` | `(fields) => url` for rich-text links to other documents (`fields.doc.relationTo` / `fields.doc.value`). Without it, internal links render as plain text. |
-| `richTextEditor` | Custom Lexical editor config for the templates collection's `content` field, passed through as `RichTextField['editor']`. |
-| `initOrder` | `'before'` (default) sets up `payload.mailing` before the host app's own `onInit` runs; `'after'` runs the host's `onInit` first. |
+| `emails.read` | Shows every email with its recipients, variables and rendered body. These often hold sign-in links, reset links and one-time codes, so a user who can read them can take over other accounts. |
+| `emails.create`, `emails.update` | Creating an `emails` document through the API queues it for sending, and so does setting one back to `pending`. Whoever has these can send mail from your domain. The quick start leaves both denied. |
+| `templates.read`, `templates.delete` | Shows the templates in the admin panel, and lets a user remove one. A send that names a deleted template throws. |
+| `templates.create`, `templates.update` | Controls the wording and links of the mail you send, and allows `\| raw` on a variable. The preview needs one of the two. |
 
-## API
+Emails are kept forever, including `variables`, `html` and `text`. Nothing
+redacts or deletes them, and there is no option to skip storing. Delete old
+ones yourself, for example from a scheduled task. This call deletes emails
+that were sent or failed more than 30 days ago and leaves the others alone:
 
-| Export | Purpose |
+```typescript
+await payload.delete({
+  collection: 'emails',
+  where: {
+    status: { in: ['sent', 'failed'] },
+    updatedAt: { less_than: new Date(Date.now() - 30 * 24 * 3600_000).toISOString() },
+  },
+})
+```
+
+Before passing user input as a template variable, read the table under
+[Templates](#templates). The plugin only refuses a link URL whose scheme can
+run script.
+
+### Collection overrides and status hooks
+
+`collections.emails` and `collections.templates` take a string to rename the
+collection, or an object to override its config. `access` and `admin` are
+merged with the plugin's values, and every other key replaces the plugin's
+value. Set `fields` or `hooks` on `emails` only with the exported defaults
+spread in, as in `fields: [...Emails.fields, { name: 'orderId', type: 'text' }]`.
+Without the spread the hook that queues the send job is gone, and emails stay
+`pending` with no error anywhere.
+[The `collections` option](https://github.com/xtr-dev/payload-mailing/blob/main/docs/reference.md#the-collections-option)
+has a full example, with a hook that reports failed emails.
+
+To react to a send or a failure, add your own `afterChange` hook to the
+emails collection that way. It runs when an email becomes `sent`, goes back
+to `pending` after a failed attempt, or becomes `failed` after its last
+attempt. That includes a stuck email that `retryFailedEmails` releases: your
+hook sees it go from `processing` to `pending`, or to `failed` when it has no
+attempts left. It should not throw. If it does, the plugin logs the error and
+records the status straight in the database, so the email is not sent again,
+but on a database with transactions whatever your hooks wrote for that
+change is rolled back. It does not run when an email is claimed (`pending` to
+`processing`), because that change is written straight to the database.
+
+## Limits
+
+- **An email can be sent twice**, and a `sendEmail` without `req` is outside
+  your transaction. See [Delivery guarantees](#delivery-guarantees) and
+  [Sending from a hook](#sending-from-a-hook).
+- **Changing `scheduledAt` on an existing email does not move its job.** The
+  job runs at the time that was set when the email was created.
+- **`sent` means the adapter accepted the message.** There is no bounce,
+  delivery or open tracking.
+- **Templates are not localised.** Use one template per language. The
+  `locale` option only affects the date and currency filters.
+- **Images uploaded in the editor are left out of the email, and attachments
+  are not stored.** The [recipes](https://github.com/xtr-dev/payload-mailing/blob/main/docs/recipes.md)
+  show a logo in a layout and attachments added in `beforeSend`.
+- **Nothing in the admin panel resends an email.** Staff with `emails.update`
+  can set a `failed` email back to `pending`, which queues it again.
+
+## Reference
+
+The plugin options you are most likely to set are below.
+[docs/reference.md](https://github.com/xtr-dev/payload-mailing/blob/main/docs/reference.md)
+has all of them, every export of the package, and the less common
+`sendEmail` options.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `defaultFrom` | `string` | the adapter's `defaultFromAddress` | Sender address for emails without `from`. |
+| `defaultFromName` | `string` | the adapter's `defaultFromName`, when its address is used | Display name of the default sender. |
+| `collections` | `{ emails?, templates? }` | `'emails'`, `'email-templates'` | Rename or override the collections. See [Collection overrides and status hooks](#collection-overrides-and-status-hooks). |
+| `queue` | `string` | `'default'` | Job queue for `process-email` jobs. |
+| `retryAttempts` | `number` | `3` | Total send attempts per email, the first one included. `1` means no retry, and so does `0`. |
+| `retryDelay` | `number` (ms) | `300000` | Wait after a failed attempt before the next one. |
+| `processingTimeout` | `number` (ms) | `900000` | How long an email may stay `processing` before `retryFailedEmails` releases it. |
+| `strictTemplates` | `boolean` | `false` | With `true`, `sendEmail` throws a `TemplateRenderError` for a template that does not render. With `false` the email is sent with the broken tags visible. `false` is the default to stay compatible with earlier releases. Use `true` in a new project. |
+| `layouts`, `defaultLayout` | object, `string` | none | HTML around the template body. See [Templates](#templates). |
+| `beforeSend` | `(options, email) => options` | none | Changes the outgoing message right before each delivery attempt, for example to add [attachments](https://github.com/xtr-dev/payload-mailing/blob/main/docs/recipes.md#attachments). If it throws, the attempt counts as a failed send and is retried like one. |
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
 | --- | --- |
-| `sendEmail(payload, options)` | Queue (or immediately send) a template/direct email. |
-| `renderTemplate(payload, slug, vars)` | Render `{ html, text, subject }` without sending. |
-| `processEmails(payload)` | Send up to 50 due `pending` emails. |
-| `processAllEmails(payload)` | `processEmails`, then `retryFailedEmails` limited to emails with attempts left. Never retries an email that used up `retryAttempts`, so it is safe to schedule. |
-| `retryFailedEmails(payload, options?)` | Manual retry: give up to 20 `failed` emails one more try each, oldest first, once `retryDelay` has passed since their last attempt, including emails that used up `retryAttempts`. If that try fails too, the email stays `failed`. Don't schedule it as is (it would retry forever); pass `{ onlyWithAttemptsLeft: true }` to skip emails that reached `retryAttempts`. |
-| `getMailing(payload)` | Get the mailing context (service, config, slugs). |
-| `escapeHtml(str)` / `safeUrl(url)` | Escape text for HTML / allow only http(s), mailto and relative URLs. |
-| `perPart({ html, text })` | Give a variable separate HTML and plain-text values. |
-| `ImmediateProcessingError` / `TemplateRenderError` | Thrown by `processImmediately` sends that were queued but not sent inline / by `strictTemplates` render errors. |
+| The Mailing collections are not in the admin panel, or templates cannot be saved. | Access was not granted: `read` to see a collection, `create` and `update` to edit templates. See quick start step 2. |
+| An email stays `pending`. | No job runner is running the email's queue. Check that `jobs.autoRun` names the same queue as the plugin option `queue`, that the server stays running and has handled an admin or API request since it started, and that `scheduledAt` is not in the future. An email with an `error` and a recent `lastAttemptAt` is waiting for its retry. If you override `hooks` on the emails collection, spread `Emails.hooks`. |
+| An email is `sent` but nothing arrived. | Without an `email` adapter in the Payload config, Payload only logs the email. Look for `No email adapter provided` in the server log. |
+| An email stays `processing`. | The process stopped during the send. Add the route from [Recommended production setup](#recommended-production-setup). |
+| The preview is missing from the template form. | Run `payload generate:importmap` and restart the app. |
+| The email contains a literal `{{ name }}` or `{% if %}`. | The template has a syntax error and `strictTemplates` is off. The server log has the error. |
 
-`sendEmail<Email>(…)` is generic over your generated `Email` type for type-safe
-custom fields.
+## Upgrade notes
 
-## Requirements
+The [changelog](https://github.com/xtr-dev/payload-mailing/blob/main/CHANGELOG.md)
+lists every release. The latest release with breaking changes is **0.9.0**:
+`sendEmail` with `processImmediately` throws an `ImmediateProcessingError`
+when the delivery failed (0.8 resolved), `processAllEmails` does not retry
+emails that used all their attempts (call `retryFailedEmails(payload)` for
+those), and `liquidjs` `^10.30.1` is required.
 
-PayloadCMS ^3.37.0 · Node.js ^18.20.2 || >=20.9.0
-
-`@payloadcms/ui` and `react` are optional peers, used only by the admin
-preview (`adminPreview`); a Payload app with the admin panel already has them.
-
-## Contributing
-
-Issues and PRs welcome at the [repository](https://github.com/xtr-dev/payload-mailing);
-see [DEVELOPMENT.md](./DEVELOPMENT.md) for local setup. MIT licensed.
+Issues and pull requests are welcome at the
+[repository](https://github.com/xtr-dev/payload-mailing). Local setup is in
+[DEVELOPMENT.md](https://github.com/xtr-dev/payload-mailing/blob/main/DEVELOPMENT.md).
+MIT licensed.

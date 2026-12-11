@@ -1,6 +1,12 @@
 {
-  "tag": "v0.9.0",
-  "version": "0.9.0",
-  "published": "2026-11-27T13:05:54Z",
-  "docs": []
+  "tag": "v0.10.0",
+  "version": "0.10.0",
+  "published": "2026-12-11T16:40:26Z",
+  "docs": [
+    "docs/collections.md",
+    "docs/recipes.md",
+    "docs/reference.md",
+    "docs/schedule-email-task.md",
+    "docs/templates.md"
+  ]
 }
