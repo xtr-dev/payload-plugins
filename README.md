@@ -7,6 +7,7 @@ https://xtr-dev.github.io/payload-plugins/.
 |---|---|
 | Automation | [`@xtr-dev/payload-automation`](https://github.com/xtr-dev/payload-automation) |
 | Billing | [`@xtr-dev/payload-billing`](https://github.com/xtr-dev/payload-billing) |
+| eCommerce | [`@xtr-dev/payload-ecommerce`](https://github.com/xtr-dev/payload-ecommerce) |
 | Mailing | [`@xtr-dev/payload-mailing`](https://github.com/xtr-dev/payload-mailing) |
 | Notifications | [`@xtr-dev/payload-notifications`](https://github.com/xtr-dev/payload-notifications) |
 | Feature flags | [`@xtr-dev/payload-feature-flags`](https://github.com/xtr-dev/payload-feature-flags) |
