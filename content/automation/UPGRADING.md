@@ -6,6 +6,152 @@ Until 1.0, minor versions (0.x) can contain breaking changes.
 
 A schema change needs a migration on Postgres and SQLite: run `payload migrate:create`, review the file, then `payload migrate`. In development with schema push, Payload applies the change on the next start. MongoDB needs nothing unless an entry says so.
 
+## 0.10.0
+
+### Workflows no longer start themselves, and chains of workflows are limited
+
+**Breaking: a workflow that was meant to start itself, or a chain of workflows more than six runs long, stops early.** Up to 0.9.0 nothing limited this, and the README told you to give a self-triggering workflow a `condition` that turns false.
+
+What changes:
+
+- An operation made by a step never starts the workflow that step belongs to. An `afterChange` workflow on `orders` whose step updates the order now runs once per change, with or without a condition.
+- Workflows started by the steps of other workflows are counted. A run nobody's step started is at depth 0; a workflow that would run at a depth above 5 is not started.
+- A workflow that is left out gets no run. The log has a warning that names it, the workflow whose step would have started it, and the depth.
+
+What to do:
+
+- **You gave triggers a `condition` to stop a loop:** nothing. The condition still works, and is no longer needed for a workflow that only has to be kept from starting itself.
+- **A workflow of yours starts itself on purpose** (it works through a list one document per run, or counts down): set `loopGuard: { allowSelfTrigger: true }`. It then starts itself at most `maxDepth` times in a row, so raise `maxDepth` to the longest chain you expect, or set it to `0` for no limit.
+- **You have a chain of more than six workflows that start each other:** raise `loopGuard.maxDepth`.
+- **You have custom steps that call the Local API:** pass the step's `req` to those calls (`req.payload.update({ ..., req })`, or spread `getRunAs(req).access`). The plugin recognises a step's operation by that request. A call without it is not covered by either rule, as before.
+
+```typescript
+workflowsPlugin({
+  loopGuard: { allowSelfTrigger: true, maxDepth: 20 },
+})
+```
+
+Also new: a step that calls `triggerWorkflowById` or `triggerCustomWorkflow` with its `req` gets `status: 'skipped'` with `reason: 'loop-self'` or `'loop-depth'` when the rules refuse the start. Jobs of the task `automation-workflow-run` have a new optional input `depth`; jobs queued by an earlier version have none and count as depth 0. No schema change: a job's input is stored as JSON.
+
+Details: [Workflows that start workflows](./README.md#workflows-that-start-workflows).
+
+### A trigger or step that a workflow uses cannot be deleted
+
+**Breaking for users and API clients that delete such documents.** Deleting a document of `automation-triggers` or `automation-steps` that a workflow still uses is refused with status 409 and a message that names the workflows: `This step cannot be deleted: it is used by the workflow "Order mails". Remove it from that workflow first (also from an unpublished draft).` Until now the delete went through, and the workflow could no longer start (a missing step) or never fired again (a missing trigger).
+
+What to do: take the document out of the workflow, save, then delete it. An unpublished draft of a workflow counts as using the document; older versions in its history do not.
+
+The rule holds wherever access control applies: the admin panel, REST, GraphQL, and Local API calls with `overrideAccess: false`. A bulk delete refuses the used documents and deletes the others. Local API calls without access control (`overrideAccess: true`, the default) are not affected, so scripts and the seeder work as before. No schema change.
+
+### `runId` is an empty string whenever no run exists
+
+**Breaking for code that compares `runId` with `'failed'`.** `triggerCustomWorkflow` returned `runId: 'failed'` for a workflow that failed before its run was created (a step document that is gone, a request whose transaction has ended). That result now has `runId: ''`, like a deferred and a skipped result. Test `status === 'failed'` for the failure and `runId !== ''` for "a run exists". `triggerWorkflowById` throws in those cases and is unchanged.
+
+### Only published workflows run
+
+**Breaking: publish the workflows that should keep running.** A workflow whose `_status` is `draft` no longer runs, whatever starts it. Up to 0.9.0 a draft ran like a published workflow and `enabled` was the only switch.
+
+What to do before or right after you upgrade:
+
+1. List the enabled workflows that are still drafts:
+
+   ```typescript
+   const { docs } = await payload.find({
+     collection: 'workflows',
+     where: { and: [{ enabled: { equals: true } }, { _status: { equals: 'draft' } }] },
+     pagination: false,
+   })
+   ```
+
+2. Publish the ones that should run, in the admin panel (*Publish changes*) or from code:
+
+   ```typescript
+   await payload.update({ collection: 'workflows', id, data: { _status: 'published' } })
+   ```
+
+3. Code that creates workflows through the Local API or REST: add `_status: 'published'` to the data. Without it Payload stores a draft.
+
+The plugin logs one warning at startup with the number and names of enabled workflows that are drafts (`2 enabled workflows are drafts and do not run: …`), so the ones you missed show up in the log.
+
+Workflows from `seedWorkflows` need nothing: they are stored as published, and the ones an earlier version stored as drafts are published at startup, before any trigger can fire.
+
+What each way of starting a workflow does with a draft:
+
+| Started by | A draft workflow |
+|---|---|
+| Collection and global hooks | Is not started. Nothing is stored |
+| Scheduled trigger | Is not started, and gets no entry in the result of `runScheduledTriggers`. The occurrence is used up, as for a disabled workflow |
+| Webhook | Is not started and gets no entry in the response, as for a disabled workflow |
+| `triggerWorkflowById` | Resolves to `{ status: 'skipped', reason: 'draft', runId: '' }` and logs a warning |
+| `triggerCustomWorkflow` | The same result as that workflow's entry in the array |
+| `retryWorkflowRun` | Throws: the run of a workflow that was unpublished since cannot be retried until it is published again |
+| A queued run (`execution.mode: 'queue'`) whose workflow is unpublished before its job runs, also one that waits for a step retry | Ends as `failed` with the reason; no step runs |
+
+A published workflow with a newer draft (*Save draft* on a published workflow) keeps running as it was published; the draft runs once it is published. Unpublishing a workflow stops it.
+
+`TriggerResult` has a new optional field `reason` (`'draft'` or `'condition'`) on skipped results. No schema change.
+
+### Runs can be cancelled
+
+Not breaking, and no schema change: `cancelled` was already an option of a run's `status`.
+
+The new `cancelWorkflowRun(payload, runId)` sets a pending or running run to `cancelled` (see [Cancelling a run](./docs/runs.md#cancelling-a-run)). Nothing changes until you call it. Once you do, code of yours that reads runs can meet two things it could not meet before:
+
+- a run with `status: 'cancelled'`. Code that treats every run that is not `completed` as `failed`, or that waits until a run is `completed` or `failed`, needs a third case;
+- on such a run, steps with `status: 'skipped'` and `output.reason: 'Workflow run cancelled'`.
+
+`retryWorkflowRun` accepts a cancelled run.
+
+### A step input expression that fails now fails the step
+
+**Breaking.** A step input wrapped in `{{ }}` whose expression did not parse, failed while it ran, or took longer than 5 seconds used to be handed to the step as its own text, braces included: the step ran with it (an email sent to the address `{{trigger.doc.email}}`) and the run was stored as `completed`. The step now fails before its task runs, with the error `The expression in input "<path>" could not be evaluated: <reason>`. Its retry policy does not apply; the workflow's `errorHandling` does, so under `stop` (the default) and `retry` the run ends as `failed`.
+
+An expression that evaluates to nothing (a field that is not there) is not a failure, as before: the key is left out.
+
+What to change:
+
+- Look through stored runs for step inputs that still hold `{{`: those are the expressions that failed silently, and their workflows will now fail at that step. Fix the expression.
+- Text that starts with `{{` and ends with `}}` but is meant literally, such as a template for another system (`{{name}}, welcome to {{site}}`), now counts as one expression and fails. Write it as a JSONata string: `{{"{{name}}, welcome to {{site}}"}}`. Text that only starts with `{{`, or has `{{ }}` somewhere inside, is passed through as before.
+
+### `triggerWorkflowById` and `triggerCustomWorkflow` evaluate the trigger's condition
+
+**Breaking.** A manual trigger's `condition` was ignored by both functions, so a workflow whose trigger said `trigger.data.source = "import"` also ran for any other data. The condition is now evaluated the way it is for hook, webhook and scheduled triggers, against `trigger.data` (the data you pass), `trigger.type`, `trigger.triggeredAt` and, for `triggerCustomWorkflow`, `trigger.user`. A condition that cannot be evaluated counts as false.
+
+When the condition is false the workflow is not started and nothing is stored. The result says so:
+
+```typescript
+const result = await triggerWorkflowById(payload, workflowId, 'manual', { source: 'other' })
+// { status: 'skipped', runId: '', workflowId, workflowName }
+```
+
+`triggerCustomWorkflow` returns such a result for each workflow it skipped, next to the results of the ones it started. A call inside an open transaction evaluates the condition right away, so a skipped result is never a deferred one.
+
+What to change:
+
+- `TriggerResult['status']` has a third value, `'skipped'`. Code that treats every status other than `'failed'` as "a run exists" must handle it; a skipped result has an empty `runId`. TypeScript reports a `switch` over the status that is meant to be exhaustive.
+- Trigger documents of type `manual` that have a condition: until now it had no effect. Check that it says what you want, or clear it. Find them with `payload.find({ collection: 'automation-triggers', where: { and: [{ type: { equals: 'manual' } }, { condition: { exists: true } }] } })`.
+- Runs started by `triggerCustomWorkflow` now record the trigger document that fired (`firedTrigger`), as those of `triggerWorkflowById` already did.
+
+No schema change.
+
+### `PAYLOAD_AUTOMATION_LOG_LEVEL` now sets the level of the plugin's log lines
+
+The variable had no effect on what the plugin logged through Payload's logger: every line followed the level of Payload's logger, which is `info` unless you changed it. It now does what the README says, for every way a workflow starts, hooks and webhooks included.
+
+What you notice: without the variable the level is `warn`, so the plugin's `info` lines (`Starting workflow execution`, `Step completed successfully`, `Seeded workflow: …` and the like) are no longer written. Set `PAYLOAD_AUTOMATION_LOG_LEVEL=info` to get them back, or `debug` for more; `debug` and `trace` now work without lowering the level of Payload's logger. A value that is not a log level counts as `warn`, with a warning at startup. Lines that a step's task handler writes itself (the HTTP step's `HTTP request completed`) still follow Payload's logger.
+
+### Seeded workflows are stored as published
+
+A workflow from `seedWorkflows` was stored with `_status: 'draft'`, and since it is read-only nobody could publish it: the admin panel showed it as a draft for ever. The seeder now stores it as published, and on the next startup publishes the seeded workflows that are still drafts (one update each, which adds a version). Nothing changes in when a workflow runs: that is decided by `enabled`, not by this status. No schema change.
+
+### A seed trigger on an unlisted collection or global gets a readable error
+
+A `seedWorkflows` entry with a `collection-hook` or `global-hook` trigger on a slug that is not in `collectionTriggers` / `globalTriggers` was rejected with `The following field is invalid: Collection Slug`. The `Failed to seed workflow` error now names the slug and the option to add it to. As before, that workflow is not seeded and the others are.
+
+### The stored `context` of a run holds each step under its name as well
+
+In `workflow-runs.context.steps`, the entry under a step's name (when that differs from its slug) was the text `[Circular Reference]`. It is now the same entry as under the slug, so the record matches what expressions could read. The same holds for any other object that appears twice in what a run stores (`triggerData`, `context`, `inputs`): each occurrence is stored in full, and the placeholder is only left for an object that contains itself. Runs stored earlier are not changed. Run records grow by the size of the repeated entries.
+
 ## 0.9.0
 
 ### Step types are registered whatever your `jobs` config looks like

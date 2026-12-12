@@ -37,7 +37,10 @@ mark that payment paid, which marks its invoice paid. So with the provider enabl
 set to `production`:
 
 - Payload's initialization fails with an error that names the `allowInProduction` option.
-- Each endpoint answers 403, and creating a `provider: 'test'` payment throws.
+- Each endpoint answers 403, and creating a `provider: 'test'` payment throws. This check does not
+  depend on the failed initialization. A Next.js server keeps running after Payload's first
+  initialization has failed, and answers later requests without running the plugin's
+  initialization again.
 - `next build` and `payload generate:types` still work.
 
 Pass `allowInProduction: true` only on a production build that takes no real payments, such as a
@@ -197,6 +200,14 @@ mollieProvider({
 })
 ```
 
+The plugin does not read `serverURL` from your Payload config:
+
+| Set | Result |
+|---|---|
+| Only `serverURL` | The test provider's `checkoutUrl` points at `http://localhost:3000`. In production, creating a Mollie payment throws for lack of a webhook URL |
+| Only `PAYLOAD_SERVER_URL` | The plugin works. Payload's `serverURL` stays empty |
+| Both, from one value | Write `serverURL: process.env.PAYLOAD_SERVER_URL` in your Payload config |
+
 The test provider's `checkoutUrl` and Mollie's default webhook URL assume Payload's API is served
 under `/api`.
 
@@ -214,7 +225,7 @@ with the two notes listed below the table. A provider is an object of type `Paym
 | `onInit` | `(payload) => void`, sync or async | Optional. Runs when Payload starts |
 | `refundPayment` | `(payload, request: ProviderRefundRequest) => Promise<ProviderRefund>` | Optional. Without it, refunds of this provider's payments can only be recorded. A second call with the same `request.idempotencyKey` must return the same refund |
 | `fetchRefunds` | `(payload, payment) => Promise<ProviderRefund[]>` | Optional. Lists the provider's refunds of a payment, for `syncPaymentRefunds` and `syncOpenRefunds` |
-| `syncPayment` | `(payload, pluginConfig, payment) => Promise<boolean>` | Optional. Used by `syncPaymentFromProvider`. Returns whether the payment document was updated |
+| `syncPayment` | `(payload, pluginConfig, payment) => Promise<boolean>` | Optional. Used by `syncPaymentFromProvider` and `expirePendingPayments`. Returns whether the payment document was updated. Return `true` also when the status you stored equals the one the payment had: `expirePendingPayments` cancels a payment only after a `true` |
 
 - The plugin adds your `key` to the options of the `provider` field. On Postgres the options are
   an enum type, so adding a provider changes the schema: create a migration as for any other
