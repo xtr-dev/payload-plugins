@@ -1,8 +1,8 @@
 {
-  "tag": "v0.4.2",
-  "ref": "980c3a466a7adee7b1902fbd708f96c3d0bc07d2",
-  "version": "0.4.2",
-  "published": "2026-12-11T21:09:36Z",
+  "tag": "v0.4.3",
+  "ref": "v0.4.3",
+  "version": "0.4.3",
+  "published": "2026-12-12T21:45:25Z",
   "docs": [
     "docs/client-hooks.md",
     "docs/custom-cache.md",
