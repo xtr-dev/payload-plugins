@@ -4,6 +4,12 @@ What to do when you update the package, newest version first. This is a 0.x pack
 
 On Postgres and SQLite, a release marked **Schema** needs a migration: `payload migrate:create`, then `payload migrate`. MongoDB needs none.
 
+## 0.5.0
+
+No schema change.
+
+- **Breaking: `createPushSubscriptionsCollection` and `createPushNotificationEndpoints` are no longer exported from `@xtr-dev/payload-notifications/rsc`.** `notificationsPlugin` registers the `push-subscriptions` collection, and the `/api/push-notifications/*` endpoints when `webPush.enabled` is set, as it did before. If you import either function, remove the import and the call. To change the collection, use [`collectionOverrides.pushSubscriptions`](https://github.com/xtr-dev/payload-notifications/blob/main/README.md#customizing-collections). `WebPushManager` and the types stay in `/rsc`.
+
 ## 0.4.1
 
 No schema change.

@@ -393,6 +393,20 @@ Do the same when your config has an unrelated collection with one of those four 
 
 The helper types are exported as `EcommerceHelpers`, `CartHelpers`, `OrderHelpers`, `CouponHelpers` and `ProductHelpers`, and each takes the document type as a type argument. `OrderAddress`, `ValidateCouponParams`, `GetOrderByTokenParams`, `CartOwner`, `StoredCartLine`, `CartViewLineIdentity` (the two line shapes `isSameCartLine` takes), `OrderResult`, `OrderLineProduct` and `OrderLineImage` are exported too, as are the default results of the cart and coupon helpers (`CartView`, `CartViewLine`, `CartViewProduct`, `CartViewVariant`, `CartLineAvailability`, `CouponPreview`, `AcceptedCouponPreview`, `RefusedCouponPreview`, `CouponType`) and the option types `FullDocumentOptions` and `CustomerSafeOptions`.
 
+The object arguments of the cart, order and product helpers have exported types too: `AddToCartParams`, `UpdateCartItemParams`, `RemoveFromCartParams`, `CreateOrderFromCartParams`, `UpdateOrderStatusParams` and `GetProductsParams`. `InventoryOptions` is the `{ req }` that `checkInventory`, `reduceInventory` and `restoreInventory` take last, and `ProductStatusOptions` is the last argument of `getProduct`. Import one to type a function of your own that builds the argument:
+
+```typescript
+import type { AddToCartParams } from '@xtr-dev/payload-ecommerce'
+
+const cartLineFor = (sessionId: string, productId: number, quantity: number): AddToCartParams => ({
+  productId,
+  quantity,
+  sessionId,
+})
+
+await getEcommerce(payload).cart.addToCart(cartLineFor(sessionId, 12, 1))
+```
+
 The return type of a cart helper and of `validateCoupon` follows the option: the document type with `{ fullDocument: true }`, the default result without it. The option has to be the literal `true` or `false` for that. A variable of type `boolean` does not compile, so branch on it and make two calls.
 
 ## Other exports
@@ -424,7 +438,7 @@ When `beforeCreateOrder` throws, the create fails with that error before anythin
 
 ## Tax calculation
 
-Tax is an amount added on top of the subtotal. Without the `hooks.calculateTax` option the tax of an order is the `tax` passed by the caller, or 0. With the option, the plugin calls the function for every new order and stores what it returns, rounded with `roundMoney`:
+Tax is an amount added on top of the subtotal. Without the `hooks.calculateTax` option the tax of an order is the `tax` passed by the caller, or 0. With the option, the plugin calls the function for every new order, and for an update that changes the order's items, subtotal, discount, shipping or an address, and stores what it returns, rounded with `roundMoney`:
 
 ```typescript
 const rates: Record<string, number> = { CA: 0.0725, NY: 0.08875, TX: 0.0625 }

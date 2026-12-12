@@ -4,6 +4,61 @@ What to do when moving between versions of `@xtr-dev/payload-billing`, newest fi
 [changelog](https://github.com/xtr-dev/payload-billing/blob/main/CHANGELOG.md) lists every change.
 Until 1.0, a minor version can contain breaking changes.
 
+## To 0.15.0
+
+### Breaking: `stripe` and `@mollie/api-client` are optional peer dependencies
+
+Both SDKs used to be required peer dependencies. npm (7 and later) and pnpm (8 and later, unless
+`auto-install-peers` is off) installed both next to the plugin, also for a host that uses one
+provider or only the test provider. They are optional now: your package manager no longer installs
+them for you, and no longer warns about the one you do not use.
+
+Check that your own `package.json` lists the SDK of each provider in your `providers`:
+
+```bash
+pnpm add stripe              # if you use stripeProvider
+pnpm add @mollie/api-client  # if you use mollieProvider
+```
+
+If you followed the README's "Go live" steps, the SDK is already there and nothing changes. If the
+SDK was only in your project because it was installed along with the plugin, it is gone after the
+next install, and Payload fails to start with
+`The Stripe provider needs the "stripe" package, which is not installed` (or the same for Mollie
+and `@mollie/api-client`). The supported versions are unchanged: `stripe` 18.5 to 22 and
+`@mollie/api-client` 3.7 or 4.
+
+The plugin's type declarations refer to `@mollie/api-client` for `MollieProviderConfig`. A project
+without that package that type-checks with `skipLibCheck: false` gets
+`Cannot find module '@mollie/api-client'` from the plugin's `.d.ts` files. With `skipLibCheck: true`,
+which Payload's templates set, there is no error.
+
+### Breaking: `mapMollieStatusToPaymentStatus` is no longer exported
+
+`@xtr-dev/payload-billing/mollie` now exports only `mollieProvider`. An import of
+`mapMollieStatusToPaymentStatus` fails to compile, and fails at startup in JavaScript. The plugin
+still maps Mollie's statuses the same way; only the export is gone.
+
+- To store what Mollie reports for a payment, call `syncPaymentFromProvider(payload, paymentId)`
+  from the main entry. It fetches the payment from Mollie and updates the payment and its invoice.
+- To show a Mollie status as the plugin reads it, copy the mapping into your own code:
+
+  ```typescript
+  import type { PaymentStatus } from '@xtr-dev/payload-billing'
+
+  const paymentStatusByMollieStatus: Record<string, PaymentStatus> = {
+    paid: 'succeeded',
+    failed: 'failed',
+    canceled: 'canceled',
+    expired: 'canceled',
+    pending: 'pending',
+    open: 'pending',
+    authorized: 'pending',
+  }
+
+  // A Mollie status that is not in the list is stored as `processing`.
+  const status = paymentStatusByMollieStatus[mollieStatus] ?? 'processing'
+  ```
+
 ## To 0.14.0
 
 ### Breaking: `providerData` no longer contains the Stripe client secret

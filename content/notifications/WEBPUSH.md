@@ -179,7 +179,7 @@ Registered only when `webPush.enabled` is true. There is no HTTP endpoint for se
 | Path | Exports |
 |------|---------|
 | `@xtr-dev/payload-notifications/client` | Browser code: `ClientPushManager`, the React hook `usePushNotifications`, `serviceWorkerCode` and the type `PushSubscriptionData` |
-| `@xtr-dev/payload-notifications/rsc` | Server-only code. Despite the name it contains no React components. `WebPushManager` sends pushes from your own code. `createPushSubscriptionsCollection` and `createPushNotificationEndpoints` are what the plugin itself registers, so you do not call them when you use `notificationsPlugin`. Types: `WebPushConfig`, `NotificationsPluginOptions`, and `PushSubscription`, which is the browser's `{ endpoint, keys }` object and not the generated collection type of the same name |
+| `@xtr-dev/payload-notifications/rsc` | Server-only code. Despite the name it contains no React components. `WebPushManager` sends pushes from your own code. Types: `WebPushConfig`, `NotificationsPluginOptions`, and `PushSubscription`, which is the browser's `{ endpoint, keys }` object and not the generated collection type of the same name |
 | `@xtr-dev/payload-notifications/sw.js` | The service worker file, ready to serve |
 
 The main entry exports the types `WebPushConfig` and `PushNotificationContent` (what `transformNotification` returns).

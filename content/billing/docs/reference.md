@@ -138,18 +138,16 @@ when the payment does not exist or may not be read, is not a Stripe payment, has
 or Stripe does not answer with the PaymentIntent. See
 [The client secret](./providers.md#the-client-secret).
 
-From `@xtr-dev/payload-billing/mollie`: `mollieProvider(config)` and
-`mapMollieStatusToPaymentStatus(status: string)`, which returns the `Payment.status` for a Mollie
-payment status, as in the [status table](./payments.md#statuses). Use it to show a Mollie status
-the way the plugin reads it. To apply one, call `syncPaymentFromProvider`.
+From `@xtr-dev/payload-billing/mollie`: `mollieProvider(config)`.
 
 Types, from the main entry: `Payment`, `Invoice`, `Refund`, `PaymentStatus`, `InvoiceStatus`,
 `RefundStatus`, `RefundReason`, `Address`, `InvoiceItem`, `CustomerInfo`, `BillingPluginConfig`,
-`CustomerInfoExtractor`, `BillingCollectionAccess`, `RefundJobsConfig`, `RefundHook`,
-`RefundHookArgs`, `DuplicatePaymentHook`, `DuplicatePaymentHookArgs`, `PendingPaymentExpiryConfig`,
-`ExpirePendingPaymentsResult`, `PaymentProvider`, `ProviderData`, `InitPayment`, `ProviderRefund`,
-`ProviderRefundRequest`, `StripeProviderConfig`, `MollieProviderConfig`, `TestProviderConfig`,
-`TestProviderConfigResponse`, `PaymentScenario`, `PaymentOutcome`, `PaymentMethod`,
-`RefundScenarioId`. `AdvancedTestProviderConfig` is another name for `TestProviderConfig`.
+`CustomerInfoExtractor`, `BillingCollectionAccess`, `RefundJobsConfig`, `RefundPaymentArgs`,
+`RefundHook`, `RefundHookArgs`, `DuplicatePaymentHook`, `DuplicatePaymentHookArgs`,
+`PendingPaymentExpiryConfig`, `ExpirePendingPaymentsResult`, `PaymentProvider`, `ProviderData`,
+`InitPayment`, `ProviderRefund`, `ProviderRefundRequest`, `StripeProviderConfig`,
+`MollieProviderConfig`, `TestProviderConfig`, `TestProviderConfigResponse`, `PaymentScenario`,
+`PaymentOutcome`, `PaymentMethod`, `RefundScenarioId`. `AdvancedTestProviderConfig` is another name
+for `TestProviderConfig`. `RefundPaymentArgs` is the second argument of `refundPayment`.
 
 There are no `/client` or `/rsc` entry points.
