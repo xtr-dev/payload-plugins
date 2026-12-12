@@ -4,6 +4,65 @@ What to do when moving between versions of `@xtr-dev/payload-billing`, newest fi
 [changelog](https://github.com/xtr-dev/payload-billing/blob/main/CHANGELOG.md) lists every change.
 Until 1.0, a minor version can contain breaking changes.
 
+## To 0.13.0
+
+### Breaking: an authorised Stripe payment that waits for capture is `pending`, not `failed`
+
+A Stripe PaymentIntent in `requires_capture` is authorised: the amount is held on the customer's
+payment method until you capture it. `syncPaymentFromProvider` and the expiry sweep used to store
+such a payment as `failed`. They store it as `pending` now. There is no schema change.
+
+This affects you only if you switch the plugin's PaymentIntents to manual capture, since the
+plugin creates them with automatic capture.
+
+- Code of yours that read `failed` as "authorised, capture it now" no longer finds these payments.
+  Look for `pending` payments whose `providerData.raw.status` is `requires_capture`.
+- A payments hook that reacts to `failed`, for example by mailing the customer that the payment
+  did not go through, no longer runs for an authorisation.
+- The webhook handles `payment_intent.amount_capturable_updated`, which Stripe sends when a
+  PaymentIntent is authorised. It used to be logged and ignored. The payment stays `pending` and
+  its `providerData` gets the authorised PaymentIntent. Add the event to your endpoint in the
+  Stripe Dashboard if you want that without calling `syncPaymentFromProvider`.
+- The invoice is marked paid when Stripe reports the capture (`payment_intent.succeeded`, or a
+  sync that reads `succeeded`), as before, and not at the authorisation.
+- `expirePendingPayments` does not cancel a payment that waits for capture, however old. It lists
+  the payment under `skipped` and leaves it `pending` until you capture or cancel the
+  PaymentIntent, or Stripe cancels it when the authorisation runs out.
+- A payment that was already `failed` (a declined attempt) or `canceled` when the customer
+  authorised it keeps that status until the capture makes it `succeeded`.
+
+A custom provider can keep its own authorised payments out of the sweep with the new optional
+`isAwaitingCapture(payment)`, see
+[Custom providers](https://github.com/xtr-dev/payload-billing/blob/main/docs/providers.md#custom-providers).
+
+### Stripe payments can be synced and expired
+
+The Stripe provider has `syncPayment` now. Nothing changes unless you call
+`syncPaymentFromProvider` for Stripe payments or use `pendingPaymentExpiry` or
+`expirePendingPayments`. There is no schema change.
+
+- `syncPaymentFromProvider` used to throw `Provider "stripe" does not support syncing a payment`
+  for a Stripe payment. It retrieves the PaymentIntent now, stores its status as the webhook
+  would, and marks the invoice paid when the payment succeeded. Code of yours that relied on the
+  throw to tell Stripe payments apart should check `payment.provider`. Refunds are not read: a
+  missed `charge.refunded` still needs a redelivery from Stripe.
+- `expirePendingPayments`, and with it the `pendingPaymentExpiry` task, used to list Stripe
+  payments under `skipped` and leave them `pending`. It asks Stripe now: a payment that was paid
+  becomes `succeeded`, and one that is still unpaid after `afterHours` becomes `canceled`. If the
+  option is on, the first run after the upgrade cancels every Stripe payment that has been
+  `pending` and unpaid for longer than `afterHours`, however old, and your payments hooks see
+  each of those changes.
+- The PaymentIntent is not canceled at Stripe, and Stripe does not expire it, so a customer can
+  still pay a payment the sweep canceled. The webhook then sets it to `succeeded` and marks the
+  invoice paid.
+- A Stripe payment that waits for the customer's bank transfer counts as `pending`. If you accept
+  such payment methods, set `afterHours` above the time the customer has to pay.
+
+See
+[Expire pending payments](https://github.com/xtr-dev/payload-billing/blob/main/docs/payments.md#expire-pending-payments)
+and
+[Recover a missed webhook](https://github.com/xtr-dev/payload-billing/blob/main/docs/payments.md#recover-a-missed-webhook).
+
 ## To 0.12.0
 
 ### A payment for a paid, void or uncollectible invoice is refused

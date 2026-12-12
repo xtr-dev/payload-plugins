@@ -166,12 +166,15 @@ stripeProvider({
   to Stripe. It stores the URL on `payment.redirectUrl`, with the token filled in, for you to pass
   to `confirmPayment`.
 - The webhook is `POST /api/payload-billing/stripe/webhook`. It handles
-  `payment_intent.succeeded`, `payment_intent.payment_failed`, `payment_intent.canceled` and
-  `charge.refunded`. A request without a valid `stripe-signature` gets a 400. A verified event
+  `payment_intent.succeeded`, `payment_intent.payment_failed`, `payment_intent.canceled`,
+  `payment_intent.amount_capturable_updated` and `charge.refunded`. A request without a valid `stripe-signature` gets a 400. A verified event
   that cannot be stored gets a 500, and Stripe delivers it again, see
   [Recover a missed webhook](./payments.md#recover-a-missed-webhook).
-- The plugin cannot issue Stripe refunds or fetch a Stripe payment's status. `charge.refunded`
-  sets the payment to `refunded` or `partially_refunded` and creates no refund document.
+- `syncPaymentFromProvider` and the [expiry sweep](./payments.md#expire-pending-payments)
+  retrieve the PaymentIntent and store its status, see the
+  [status table](./payments.md#statuses). They need `secretKey` only, not `webhookSecret`.
+- The plugin cannot issue Stripe refunds. `charge.refunded` sets the payment to `refunded` or
+  `partially_refunded` and creates no refund document. No other call reads a Stripe refund.
 - The PaymentIntent's metadata is the payment's `metadata` and nothing else. The plugin does not
   add the payment id: the PaymentIntent is created before the payment document has one. To get
   from a PaymentIntent to its payment, find the payment by `providerId`, or put a reference of
@@ -226,6 +229,7 @@ with the two notes listed below the table. A provider is an object of type `Paym
 | `refundPayment` | `(payload, request: ProviderRefundRequest) => Promise<ProviderRefund>` | Optional. Without it, refunds of this provider's payments can only be recorded. A second call with the same `request.idempotencyKey` must return the same refund |
 | `fetchRefunds` | `(payload, payment) => Promise<ProviderRefund[]>` | Optional. Lists the provider's refunds of a payment, for `syncPaymentRefunds` and `syncOpenRefunds` |
 | `syncPayment` | `(payload, pluginConfig, payment) => Promise<boolean>` | Optional. Used by `syncPaymentFromProvider` and `expirePendingPayments`. Returns whether the payment document was updated. Return `true` also when the status you stored equals the one the payment had: `expirePendingPayments` cancels a payment only after a `true` |
+| `isAwaitingCapture` | `(payment) => boolean` | Optional. Whether the payment is authorised at the provider and waits for you to capture it. Called by `expirePendingPayments` with the payment as stored after `syncPayment`. A payment it answers `true` for is listed in `skipped` and stays `pending`. Without it, every payment that is still `pending` after the sync is canceled |
 
 - The plugin adds your `key` to the options of the `provider` field. On Postgres the options are
   an enum type, so adding a provider changes the schema: create a migration as for any other

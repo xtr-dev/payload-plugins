@@ -8,7 +8,7 @@
   <a href="https://github.com/xtr-dev/payload-mailing/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/xtr-dev/payload-mailing/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status on main"></a>
   <a href="https://payloadcms.com"><img src="https://img.shields.io/npm/dependency-version/@xtr-dev/payload-mailing/peer/payload?style=flat" alt="Supported Payload versions"></a>
   <a href="https://github.com/xtr-dev/payload-mailing/blob/main/LICENSE"><img src="https://img.shields.io/npm/l/@xtr-dev/payload-mailing?style=flat" alt="Licence"></a>
-  <a href="https://plugins.xtr.dev/mailing/"><img src="https://img.shields.io/badge/docs-plugins.xtr.dev-informational?style=flat" alt="Documentation"></a>
+  <a href="https://xtr-dev.github.io/payload-plugins/mailing/"><img src="https://img.shields.io/badge/docs-xtr--dev.github.io-informational?style=flat" alt="Documentation"></a>
 </p>
 
 A PayloadCMS plugin for transactional email. Editors write email templates in
@@ -46,7 +46,7 @@ await sendEmail(payload, {
 })
 ```
 
-> **v0.x** — minor versions may contain breaking changes until 1.0. See [UPGRADING.md](https://github.com/xtr-dev/payload-mailing/blob/main/UPGRADING.md).
+> **v0.x** — minor versions may contain breaking changes until 1.0.
 
 **Contents:** [Requirements](#requirements) · [Quick start](#quick-start) ·
 [Sending email](#sending-email) · [Templates](#templates) ·
@@ -610,10 +610,12 @@ has all of them, every export of the package, and the less common
 
 ## Upgrade notes
 
-[UPGRADING.md](https://github.com/xtr-dev/payload-mailing/blob/main/UPGRADING.md)
-says what to do for each version, with the one schema change (0.5.0). The
-[changelog](https://github.com/xtr-dev/payload-mailing/blob/main/CHANGELOG.md)
-lists every change. Both files are in the repository, not in the npm package.
+The [changelog](https://github.com/xtr-dev/payload-mailing/blob/main/CHANGELOG.md)
+lists every release. The latest release with breaking changes is **0.9.0**:
+`sendEmail` with `processImmediately` throws an `ImmediateProcessingError`
+when the delivery failed (0.8 resolved), `processAllEmails` does not retry
+emails that used all their attempts (call `retryFailedEmails(payload)` for
+those), and `liquidjs` `^10.30.1` is required.
 
 Issues and pull requests are welcome at the
 [repository](https://github.com/xtr-dev/payload-mailing). Local setup is in
