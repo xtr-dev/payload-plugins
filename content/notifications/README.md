@@ -21,8 +21,8 @@ The plugin adds:
 
 - A `notifications` collection. A notification is either personal (it has a `recipient`) or a **broadcast** (no recipient, visible to every user). The `audience` field says which: `'user'` or `'broadcast'`. The access rules show each user their own personal notifications and the broadcasts.
 - Read state per user. `isRead` on a broadcast is the requesting user's own state, not one flag shared by everyone. `POST` and `DELETE /api/notifications/:id/read` [mark a notification read or unread](#marking-read-and-unread).
-- **Channels**: categories such as "orders" or "marketing" that each user can opt out of. An opt-out stops web push for that channel and gives you a query clause ([`subscribedChannelsWhere`](#server-helpers)) that leaves the channel out. It hides nothing from the inbox unless you apply that clause.
 - Optional web push delivery to browsers, described in [WEBPUSH.md](https://github.com/xtr-dev/payload-notifications/blob/main/WEBPUSH.md).
+- **Channels**: categories such as "orders" or "marketing" that each user can opt out of. An opt-out stops web push for that channel and gives you a query clause ([`subscribedChannelsWhere`](#server-helpers)) that leaves the channel out. It hides nothing from the inbox unless you apply that clause.
 
 It does not include an inbox UI, an unread-count endpoint, realtime delivery or email. You render the inbox yourself and poll for new notifications. [Showing an inbox](#showing-an-inbox) has a page and the queries.
 
@@ -135,7 +135,20 @@ The plugin adds no admin panel components, so `payload generate:importmap` is no
 3. Make someone an admin.
 
    - **New project:** register the first user with `POST /api/users/first-register` and a body of `{ "email": "...", "password": "...", "role": "admin" }`. Payload creates the first user without applying access control, which is why `role` is accepted although nobody is signed in. The endpoint answers 403 once a user exists.
-   - **Existing project:** the field access above stops everyone from setting `role` through the API until there is an admin. The Local API skips access control, so run this once in a `payload run` script like the one in step 5: `await payload.update({ collection: 'users', where: { email: { equals: 'you@example.com' } }, data: { role: 'admin' } })`.
+   - **Existing project:** the `adminOnly` field access stops everyone from setting `role` through the API until there is an admin. The Local API skips access control, so save this as `scripts/make-admin.ts` and run it once with `pnpm payload run scripts/make-admin.ts`. Change the config import if your project has no `@payload-config` alias.
+
+     ```typescript
+     import config from '@payload-config'
+     import { getPayload } from 'payload'
+
+     const payload = await getPayload({ config })
+     await payload.update({
+       collection: 'users',
+       where: { email: { equals: 'you@example.com' } },
+       data: { role: 'admin' },
+     })
+     process.exit(0)
+     ```
 
 4. Update the database. The plugin adds four collections: `notifications`, `notification-reads` (who has read which broadcast), `channel-subscriptions` (channel opt-outs) and `push-subscriptions` (browsers registered for web push, empty unless you enable it).
 
@@ -276,7 +289,7 @@ The audience is set from the recipient only on create, and only when you leave i
 - **New users and old broadcasts.** A user who signs up today sees every broadcast ever sent, and all of them count as unread. The [unread query](#unread-notifications-and-the-unread-count) shows how to leave out broadcasts from before the user existed. Delete broadcasts you no longer want anyone to see.
 - **`message`** is a rich text field that uses the `editor` of your Payload config. A string is rejected with a `ValidationError`.
   - With Lexical, build the value with a function like `textMessage` from the [quick start](#quick-start). The generated `Notification` type requires `version` on every node and `direction`, `format`, `indent` and `version` on the root.
-  - With another editor, pass that editor's value (for Slate an array of nodes such as `[{ children: [{ text: 'On its way.' }] }]`) and render it with that editor's tools instead of the Lexical `RichText` component used below.
+  - With another editor, pass that editor's value (for Slate an array of nodes such as `[{ children: [{ text: 'On its way.' }] }]`) and render it with that editor's tools instead of the Lexical `RichText` component that the page under [Showing an inbox](#a-page) uses.
 - **`channel`** is optional. A value that is not a configured channel id is rejected with a `ValidationError`.
 - **Links.** The collection has no link or URL field. Add one through [`collectionOverrides`](#customizing-collections).
 
@@ -303,7 +316,7 @@ const notifyCustomer: CollectionAfterChangeHook = async ({ doc, operation, req }
 }
 ```
 
-With `req`, the notification rolls back with the order where the database has transactions: when a later hook throws, neither is stored. This was run on SQLite with `transactionOptions`. On SQLite without it there are no transactions, and both the order and the notification stay. A web push that `autoPush` sent for the notification is not taken back.
+With `req`, the notification rolls back with the order where the database has transactions: when a later hook throws, neither is stored. This was run on SQLite with `transactionOptions`. On SQLite without it there are no transactions, and both the order and the notification stay. If [web push](#web-push) is enabled with `autoPush`, the push for the notification has already been sent by then and is not taken back.
 
 ## Showing an inbox
 
@@ -356,7 +369,7 @@ The page does not leave out channels the user opted out of. [Channel subscriptio
 
 From the browser, `GET /api/notifications?sort=-createdAt&depth=0&limit=20&page=2` with the user's session returns the same kind of list, with `totalDocs`, `totalPages` and `hasNextPage` next to `docs`. For an admin's inbox, add the `where` as a query string: `&where[or][0][recipient][equals]=<user id>&where[or][1][audience][equals]=broadcast`. The collection is also in Payload's GraphQL schema (`Notifications`, `updateNotification` and so on). The plugin's own endpoints, for read state and subscriptions, are REST only.
 
-The per-user `isRead` and `readAt` on broadcasts apply to REST, GraphQL and any Local API call that passes `user` or `req`. A Local API call without a user returns the values stored on the notification itself, which the read endpoints do not change for a broadcast. The plugin makes one extra query for each `find` or `findByID` that returns at least one broadcast.
+The per-user `isRead` and `readAt` on broadcasts apply to REST, GraphQL and any Local API call that passes `user` or `req`. A Local API call without a user returns the values stored on the notification itself, which the [read endpoints](#marking-read-and-unread) do not change for a broadcast. The plugin makes one extra query for each `find` or `findByID` that returns at least one broadcast.
 
 There is no realtime delivery. Poll the list or the unread count.
 
@@ -367,7 +380,7 @@ There is no realtime delivery. Poll the list or the unread count.
 | `POST /api/notifications/:id/read` | Marks the notification read for the signed-in user |
 | `DELETE /api/notifications/:id/read` | Marks it unread |
 
-Both respond with `{ id, isRead, readAt }` and work for personal notifications and broadcasts. Repeating a request is harmless. In the browser:
+Both respond with `{ id, isRead, readAt }` and work for personal notifications and broadcasts. A repeated request returns the same `isRead`. A repeated `POST` keeps the first `readAt` on a broadcast and sets a new one on a personal notification. In the browser:
 
 ```typescript
 // `credentials: 'include'` sends the session cookie that Payload set when the user logged in.
@@ -434,7 +447,7 @@ A channel is one entry of the `channels` option: `{ id, name, description? }`. E
 
 An opt-out has two effects:
 
-- Automatic web push (`webPush.autoPush`, see [Web push](#web-push)) sends nothing to a recipient who opted out of the notification's channel.
+- Automatic web push (`webPush.autoPush`, see [Web push](#web-push)) sends nothing to a recipient who opted out of the notification's channel. If you set `webPush.findSubscriptions`, the plugin pushes to the subscriptions your function returns and does not check opt-outs.
 - [`subscribedChannelsWhere`](#server-helpers) returns a `where` clause that leaves out the user's opted-out channels, for personal notifications and broadcasts.
 
 An opt-out is a preference, not access control. The notification is still stored, an inbox query without the clause still returns it, and it shows up again when the user subscribes. To apply opt-outs to an inbox or to the unread count, combine the clauses:
@@ -563,7 +576,7 @@ Deleting a user through Payload also deletes their personal notifications, read 
 
 A user row deleted directly in the database leaves that data behind. Postgres and SQLite then set `recipient` to null, and such a notification stays `audience: 'user'` and visible to admins only.
 
-If you rely on the `users` collection Payload adds when you define no auth collection, the plugin attaches the clean-up when Payload starts and not in the config. Production is unaffected. A dev server that hot-reloads a changed config loses the clean-up when Payload is bundled in development (`withPayload(nextConfig, { devBundleServerPackages: true })`). With the default setting it survived reloads on Payload 3.94.2 and Next.js 16. Once it is lost, and until you restart the dev server, deleting a user leaves their notification data in place. On SQLite the delete then fails for a user who has read receipts or channel subscriptions, and a user with only personal notifications is deleted while those notifications stay, without a recipient and visible to admins only.
+If you rely on the `users` collection Payload adds when you define no auth collection, the plugin attaches this clean-up of a deleted user's data when Payload starts and not in the config. Production is unaffected. A dev server that hot-reloads a changed config loses the clean-up when Payload is bundled in development (`withPayload(nextConfig, { devBundleServerPackages: true })`). With the default setting it survived reloads on Payload 3.94.2 and Next.js 16. Once it is lost, and until you restart the dev server, deleting a user leaves their notification data in place. On SQLite the delete then fails for a user who has read receipts or channel subscriptions, and a user with only personal notifications is deleted while those notifications stay, without a recipient and visible to admins only.
 
 #### Deleting old notifications
 
