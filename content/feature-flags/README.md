@@ -13,7 +13,7 @@
 
 Feature flags for Payload CMS v3, stored in a collection in your own database and edited in the admin panel. It is for Payload apps that want on/off switches, percentage rollouts and weighted variants without an external flag service.
 
-<p align="center"><img src="https://raw.githubusercontent.com/xtr-dev/payload-feature-flags/main/.github/assets/screenshots/flags-overview.png" width="820" alt="The plugin's dashboard in the Payload admin panel: a table of six flags with their status, description, enabled checkbox, rollout percentage, variant count and tags, and totals underneath."></p>
+<p align="center"><img src="https://raw.githubusercontent.com/xtr-dev/payload-feature-flags/main/.github/assets/screenshots/flags-overview.png" width="820" alt="The plugin's dashboard in the Payload admin panel, under the panel's header with the breadcrumb Feature Flags Overview: a table of six flags with their status, description, enabled checkbox, rollout percentage, variant count and tags, and totals underneath."></p>
 
 A flag has an on/off state, an optional rollout percentage, which is the share of users who get the flag, and optional variants. A variant is a named alternative with a weight, such as `two-step` and `one-page` for a checkout. The plugin assigns users to rollouts and variants by hashing the flag name and a user ID you pass, so the same user always gets the same result. You read flags with server functions, or with React hooks in client components, and the plugin adds a dashboard page to the admin panel.
 
@@ -59,13 +59,13 @@ The first argument is the flag's name, and a flag that does not exist reads as o
 
 | | |
 | --- | --- |
-| Peer dependencies | `payload` and `@payloadcms/ui` ^3.56.0, `react` ^19.1.0 |
+| Peer dependencies | `payload`, `@payloadcms/next` and `@payloadcms/ui` ^3.56.0, `next` >=15.2.3, `react` ^19.1.0 |
 | Node.js | ^18.20.2 or >=20.9.0 |
 | Next.js | The version your Payload release requires. Tested with Next.js 16.4 and Payload 3.94. |
 | Database | Any Payload database adapter. The plugin adds one collection with standard field types. CI runs the test suite on SQLite only. The suite was also run by hand on Postgres 16 and MongoDB 7 with Payload 3.94: see [Limits and caveats](#limits-and-caveats). |
 | Environment variables | None |
 
-The plugin does not depend on Next.js directly. The dashboard is part of Payload's admin panel, which needs Next.js, and the plugin's `cache` option ([Caching](#caching)) uses the Next.js data cache.
+The dashboard is part of Payload's admin panel, which needs Next.js and `@payloadcms/next`. As the collection's list view it reads the visitor's request headers from Next.js. The plugin's `cache` option ([Caching](#caching)) uses the Next.js data cache.
 
 ## Quick start
 
@@ -274,7 +274,7 @@ To let logged-out visitors use the client hooks, choose one of:
 - Turn on the [public endpoint](#public-endpoint) and call the hooks with `source: 'public'`. Visitors can then learn only the on/off state, rollout result and variant of flags they can name.
 - Set `read: () => true`. Visitors can then list every flag with its description, rollout percentage, variant weights, tags and metadata.
 
-The helpers use Payload's Local API with its default `overrideAccess: true`, so they read flags regardless of these rules.
+The helpers use Payload's Local API with its default `overrideAccess: true`, so they read flags regardless of these rules. The [dashboard](#admin-dashboard) follows the rules: it lists the flags the logged-in user may read.
 
 Flags evaluated in the browser are not an authorisation mechanism. The user ID comes from the client, so a visitor can pass any ID and get the matching variant. Enforce anything that must be enforced on the server.
 
@@ -423,10 +423,16 @@ Only the helpers use the cache. The public endpoint, the client hooks and the da
 
 The dashboard is the plugin's own admin page. It shows the flags in one table with search (name, description, tags), sorting, and inline editing of `enabled` and `rolloutPercentage`. Each name links to Payload's edit form for that flag. It is available in two places:
 
-- At `/admin/feature-flags-overview`, next to Payload's standard list view. The admin navigation has no link to this page, so open the URL directly or link to it yourself. The path follows Payload's `routes.admin` setting and does not change with the collection slug.
+- At `/admin/feature-flags-overview`, next to Payload's standard list view. The page sits inside the admin panel like Payload's own pages, with the navigation, the header and a breadcrumb, and with a custom `Nav`, `header` or `actions` component if your config sets one. The admin navigation has no link to this page, so open the URL directly or link to it yourself. The path follows Payload's `routes.admin` setting and does not change with the collection slug.
 - As the collection's list view, replacing the standard one, when you set `enableCustomListView: true`. The **Feature Flags** link in the admin navigation then opens the dashboard. The table has no button for creating a flag. Create flags at `/admin/collections/feature-flags/create`.
 
-The dashboard needs a logged-in user with `read` access to the collection, and editing needs `update` access. It lists the flags in name order. The totals under the table count the listed flags: "Rolling out" counts enabled flags with a rollout below 100, and "A/B Tests" counts flags with at least one variant.
+Ticking or unticking **Enabled** saves at once. A number typed into **Rollout %** is saved when you press Enter or leave the field, and Escape puts the stored number back. The field takes a whole number from 0 to 100. Any other text, such as 150 or 12.5, is not saved: the flag keeps its percentage and a message under the field says so. An emptied field is not saved either and shows the stored number again. A flag without a percentage shows 100, which has the same effect. If a save fails, the dashboard shows the error and the field goes back to the stored number.
+
+The dashboard needs a logged-in user with `read` access to the collection, and editing needs `update` access. For a user without `update` access the checkboxes and the **Rollout %** fields are disabled, and a line above the table reads "Your account can view feature flags but cannot change them." If your admin panel already shows such users a notice of its own, leave the line out with `enableReadOnlyNotice: false`. Payload does not redirect a logged-out visitor of `/admin/feature-flags-overview` to the login, so that visitor gets a notice with a link to the login page, without the navigation.
+
+The server reads the list as the logged-in user, under the collection's access rules, and the page holds nothing else. If your `read` rule returns a query, for example the flags of the user's team, the user gets the flags that query matches. Fields that field-level `read` access hides from the user are left out. **Refresh** loads the same list again over the REST API. The `update` rule is applied to the collection as a whole: if it returns a query, the fields of every listed flag are enabled, and saving a flag outside the query fails with an access error.
+
+The dashboard lists the flags in name order. The totals under the table count the listed flags: "Rolling out" counts enabled flags with a rollout below 100, and "A/B Tests" counts flags with at least one variant.
 
 ## Reference
 
@@ -440,6 +446,7 @@ All options are optional.
 | `enableRollouts` | `boolean` | `true` | Add the `rolloutPercentage` field. When `false`, `isUserInRollout` returns `true` for every enabled flag. |
 | `enableVariants` | `boolean` | `true` | Add the `variants` field. When `false`, `getUserVariant` returns `null`. |
 | `enableCustomListView` | `boolean` | `false` | Replace the collection's list view with the [dashboard](#admin-dashboard), which has no button for creating a flag. No effect while `disabled` is `true`. |
+| `enableReadOnlyNotice` | `boolean` | `true` | Show the line "Your account can view feature flags but cannot change them." on the [dashboard](#admin-dashboard) to a user without `update` access. Set it to `false` when your admin panel has its own read-only notice. |
 | `publicEndpoint` | `boolean` | `false` | Add `GET /api/<slug>/evaluate`. See [Public endpoint](#public-endpoint). |
 | `cache` | `boolean`, options or cache object | `false` | Cache the helpers across requests. See [Caching](#caching). |
 | `collectionOverrides` | `CollectionOverrides` | | Changes to the collection, such as its slug, fields and access rules. |

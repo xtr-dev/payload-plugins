@@ -153,8 +153,10 @@ Four things in this config are easy to get wrong:
   releases. A template with a syntax error is then sent with the broken tags
   visible, and only the server log has the error.
 
-**3. Regenerate the import map and types.** The plugin has two previews in
-the admin panel, one on the template form and one on a stored email. Each
+**3. Regenerate the import map and types.** The plugin has five components
+in the admin panel: a preview on the template form, a preview on a stored
+email, the cell that shows the recipients in the emails list, and the cell
+and the field that show the jobs of an email. Each
 needs an import map entry, and the types command adds `Email` and `EmailTemplate` to
 your `payload-types.ts`. The dev server regenerates the import map itself, so
 the first command is only needed before a production build.
@@ -253,7 +255,9 @@ Fields in `data`:
 
 Addresses must be plain, such as `ada@example.com`. `sendEmail` throws on the
 `Name <address>` form and on a domain without a dot, such as
-`user@localhost`. Fields that you [added to the collection](#collection-overrides-and-status-hooks)
+`user@localhost`. The emails collection refuses the same addresses with a
+`ValidationError` when a document is created or changed without `sendEmail`.
+Fields that you [added to the collection](#collection-overrides-and-status-hooks)
 can be passed in `data` too. In TypeScript, call `sendEmail<Email>(...)` with
 the `Email` type from your `payload-types.ts` for that: without the type
 argument the compiler rejects a field the plugin does not define.
@@ -581,7 +585,7 @@ use the Local API, which skips access control.
 | Grant | Consequence |
 | --- | --- |
 | `emails.read` | Shows every email with its recipients, variables and rendered body. These often hold sign-in links, reset links and one-time codes, so a user who can read them can take over other accounts. Keep such values out of the collection with [send-time variables](#secrets-in-an-email). |
-| `emails.create`, `emails.update` | Creating an `emails` document through the API queues it for sending, and so does setting one back to `pending`. Whoever has these can send mail from your domain. The quick start leaves both denied. |
+| `emails.create`, `emails.update` | Creating an `emails` document through the API queues it for sending, and so does setting one back to `pending`. Whoever has these can send mail from your domain. The addresses of such a document are checked like those given to `sendEmail`. The quick start leaves both denied. |
 | `templates.read`, `templates.delete` | Shows the templates in the admin panel, and lets a user remove one. A send that names a deleted template throws. A user with `read` only gets a preview of the saved template, rendered with its saved **Sample Variables**. |
 | `templates.create`, `templates.update` | Controls the wording and links of the mail you send, and allows `\| raw` on a variable. A preview of unsaved changes needs one of the two. |
 
@@ -729,7 +733,7 @@ has all of them, every export of the package, and the less common
 | `processingTimeout` | `number` (ms) | `900000` | How long an email may stay `processing` before `retryFailedEmails` releases it. |
 | `strictTemplates` | `boolean` | `false` | With `true`, `sendEmail` throws a `TemplateRenderError` for a template that does not render. With `false` the email is sent with the broken tags visible. `false` is the default to stay compatible with earlier releases. Use `true` in a new project. |
 | `layouts`, `defaultLayout` | object, `string` | none | HTML around the template body. See [Templates](#templates). |
-| `adminPreview` | `boolean \| { templates?: boolean; emails?: boolean }` | `true` | The preview on the template form (`templates`) and the one on a stored email (`emails`). `false` removes both. See [Preview of a stored email](#preview-of-a-stored-email). |
+| `adminPreview` | `boolean \| { templates?: boolean; emails?: boolean }` | `true` | The preview on the template form (`templates`) and the one on a stored email (`emails`). `false` removes both, and also the cell that shows recipients as addresses in the emails list and the `jobs` of an email from the admin panel, so the plugin then needs no import map entry. See [Preview of a stored email](#preview-of-a-stored-email). |
 | `beforeSend` | `(options, email, { payload, req }) => options` | none | Changes the outgoing message right before each delivery attempt, for example to add [attachments](https://github.com/xtr-dev/payload-mailing/blob/main/docs/recipes.md#attachments). If it throws, the attempt counts as a failed send and is retried like one. |
 | `resolveSendTimeVariables` | `({ email, names, payload, req }) => values` | none | Returns the values of the variables a send named in `template.sendTimeVariables`. Called on every delivery attempt. See [Secrets in an email](#secrets-in-an-email). |
 
@@ -738,11 +742,11 @@ has all of them, every export of the package, and the less common
 | Symptom | Cause and fix |
 | --- | --- |
 | The Mailing collections are not in the admin panel, or templates cannot be saved. | Access was not granted: `read` to see a collection, `create` and `update` to edit templates. See quick start step 2. |
-| An email stays `pending`. | No job runner is running the email's queue. Check that `jobs.autoRun` names the same queue as the plugin option `queue`, that the server stays running and has handled an admin or API request since it started, and that `scheduledAt` is not in the future. An email with an `error` and a recent `lastAttemptAt` is waiting for its retry. If you override `hooks` on the emails collection, spread `Emails.hooks`. |
+| An email stays `pending`. | No job runner is running the email's queue. Check that `jobs.autoRun` names the same queue as the plugin option `queue`, that the server stays running and has handled an admin or API request since it started, and that `scheduledAt` is not in the future. The email's `jobs` field lists the job that is queued for it. An email with an `error` and a recent `lastAttemptAt` is waiting for its retry. If you override `hooks` on the emails collection, spread `Emails.hooks`. |
 | An email is `sent` but nothing arrived. | Without an `email` adapter in the Payload config, Payload only logs the email. Look for `No email adapter provided` in the server log. |
 | An email stays `processing`. | The process stopped during the send. Add the route from [Recommended production setup](#recommended-production-setup). |
 | The app does not start: `the emails collection "emails" has drafts enabled`. | `versions.drafts` is set on the emails collection, which the plugin does not support. Remove it from `collections.emails`, or from the plugin that adds it. See [Limits](#limits). |
-| The preview is missing from the template form or from an email, and the server log has `getFromImportMap: PayloadComponent not found in importMap`. | Run `payload generate:importmap` and restart the app. |
+| The preview is missing from the template form or from an email, or the **To** or **Jobs** column of the emails list is empty, and the server log has `getFromImportMap: PayloadComponent not found in importMap`. | Run `payload generate:importmap` and restart the app. |
 | The email contains a literal `{{ name }}` or `{% if %}`. | The template has a syntax error and `strictTemplates` is off. The server log has the error. |
 
 ## Upgrade notes
