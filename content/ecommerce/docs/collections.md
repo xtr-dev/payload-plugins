@@ -43,7 +43,7 @@ If you change `description` in a collection extender:
 
 - `localized: true` on `description` makes `descriptionText` localized as well. Every locale gets the text of its own description, and a search looks in the locale of its request.
 - Another field type works when its value is a Lexical document, a Slate value or a string (`textarea`, `text`). Any other value gives `''`.
-- Without a `description` field, `descriptionText` stays empty and the search covers the title and the SKU. The same goes for a collection from which you removed `descriptionText`.
+- Without a `description` field, `descriptionText` stays empty and the search covers the title, the SKU and the fields of the [`productSearchFields` option](helpers.md#searching-more-product-fields). The same goes for a collection from which you removed `descriptionText`.
 - Only a top-level `description` is read. One that you moved into a group or a tab is not followed.
 
 ## Category fields
@@ -129,9 +129,9 @@ The rows of `items` have an `id`, as the rows of every Payload array field do. W
 | `maxDiscount` | number, min 0 | Cap on a percentage discount |
 | `minPurchase` | number, min 0 | Minimum order subtotal |
 | `usageLimit` | number, min 0 | Total uses. 0 or empty means no limit |
-| `usageCount` | number | Set by the plugin: orders that currently use the coupon |
+| `usageCount` | number | Set by the plugin: orders that currently use the coupon. A value sent through REST, GraphQL or the admin panel is ignored, on create and on update; the Local API writes it |
 | `customerLimit` | number, min 0 | Uses per customer. 0 or empty means no limit |
-| `validFrom`, `validUntil` | date | Saving fails when `validFrom` is after `validUntil` |
+| `validFrom`, `validUntil` | date | Saving fails with a `ValidationError` on `validUntil` (HTTP 400) when `validFrom` is after `validUntil` |
 | `status` | `active` \| `inactive` \| `expired`, default `active` | Set to `expired` when an active coupon is saved after its `validUntil` |
 | `appliesToProducts` | relationship to products, many | Empty means all products |
 | `appliesToCategories` | relationship to categories, many | Empty means all categories |
