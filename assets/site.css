@@ -89,6 +89,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0; }
 .side-closed .side { padding-left: 14px; padding-right: 14px; border-right-color: transparent; }
 .side-closed .side .brand, .side-closed .side .demo, .side-closed .side-body { display: none; }
 .side-closed .side-toggle span { transform: translateX(-1.5px) rotate(-135deg); }
+.side-closed .doc { margin: 0 auto; }
 
 @media (max-width: 860px) {
   .shell, .side-closed .shell { grid-template-columns: 1fr; }
