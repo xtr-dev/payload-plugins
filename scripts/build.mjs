@@ -124,7 +124,7 @@ ${plugin ? `<link rel="icon" href="${favicon(plugin)}" type="image/svg+xml">` : 
   <aside class="side" aria-label="Plugins">
     <div class="top">
       <a class="brand" href="${up}index.html" aria-label="All plugins" title="All plugins"><span class="px" aria-hidden="true"></span></a>
-      <a class="demo" href="https://kiln.xtr.dev/">Live demo: Kiln ↗</a>
+      <a class="demo" href="https://kiln.xtr.dev/" target="_blank" rel="noopener">Live demo: Kiln ↗</a>
       <button class="side-toggle" type="button" aria-controls="side-body" aria-expanded="true" aria-label="Hide the menu"><span aria-hidden="true"></span></button>
     </div>
     <div class="side-body" id="side-body">
