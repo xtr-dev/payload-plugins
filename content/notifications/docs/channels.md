@@ -7,7 +7,7 @@ An opt-out has two effects:
 - Automatic web push (`webPush.autoPush`, see [Web push](https://github.com/xtr-dev/payload-notifications/blob/main/WEBPUSH.md)) sends nothing to a recipient who opted out of the notification's channel. If you set `webPush.findSubscriptions`, the plugin pushes to the subscriptions your function returns and does not check opt-outs.
 - [`subscribedChannelsWhere`](#server-helpers) returns a `where` clause that leaves out the user's opted-out channels, for personal notifications and broadcasts.
 
-An opt-out is a preference, not access control. The notification is still stored, an inbox query without the clause still returns it, and it shows up again when the user subscribes. To apply opt-outs to an inbox or to the unread count, combine the clauses:
+An opt-out is a preference, not access control. The notification is still stored, an inbox query without the clause still returns it, and it shows up again when the user subscribes. To apply opt-outs to an inbox or to the unread count, combine the clauses. `unreadWhere` is the function from [Unread notifications and the unread count](https://github.com/xtr-dev/payload-notifications/blob/main/docs/inbox.md#unread-notifications-and-the-unread-count) on the inbox page:
 
 ```typescript
 import { subscribedChannelsWhere } from '@xtr-dev/payload-notifications'
