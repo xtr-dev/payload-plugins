@@ -31,7 +31,11 @@ Deleting a user through Payload also deletes their personal notifications, read 
 
 A user row deleted directly in the database leaves that data behind. Postgres and SQLite then set `recipient` to null, and such a notification stays `audience: 'user'` and visible to admins only.
 
-If you rely on the `users` collection Payload adds when you define no auth collection, the plugin attaches this clean-up of a deleted user's data when Payload starts and not in the config. Production is unaffected. A dev server that hot-reloads a changed config loses the clean-up when Payload is bundled in development (`withPayload(nextConfig, { devBundleServerPackages: true })`). With the default setting it survived reloads on Payload 3.94.2 and Next.js 16. Once it is lost, and until you restart the dev server, deleting a user leaves their notification data in place. On SQLite the delete then fails for a user who has read receipts or channel subscriptions, and a user with only personal notifications is deleted while those notifications stay, without a recipient and visible to admins only.
+If you rely on the `users` collection Payload adds when you define no auth collection, the plugin attaches this clean-up of a deleted user's data when Payload starts and not in the config. Production is unaffected.
+
+A dev server that hot-reloads a changed config loses the clean-up when Payload is bundled in development (`withPayload(nextConfig, { devBundleServerPackages: true })`). With the default setting it survived reloads on Payload 3.94.2 and Next.js 16. Once it is lost, and until you restart the dev server, deleting a user leaves their notification data in place.
+
+On SQLite the delete then fails for a user who has read receipts or channel subscriptions, and a user with only personal notifications is deleted while those notifications stay, without a recipient and visible to admins only.
 
 ### Deleting old notifications
 
@@ -46,7 +50,9 @@ if (errors.length > 0) payload.logger.error({ errors, msg: 'Some notifications w
 
 ## Exports
 
-`@xtr-dev/payload-notifications` exports `notificationsPlugin` (also the default export), the [server helpers](https://github.com/xtr-dev/payload-notifications/blob/main/docs/channels.md#server-helpers) with `UnknownChannelError`, and `CHANNEL_SUBSCRIPTIONS_SLUG`, the string `'channel-subscriptions'`. Its types are `NotificationsPluginOptions`, `NotificationChannel` (one entry of `channels`), `NotificationAudience` (`'user' | 'broadcast'`), `ChannelSubscriptionState` (a channel with `subscribed`, as the helpers return it), `ChannelSubscriptionUser` (a user document or id, as the helpers accept it), `WebPushConfig` and `PushNotificationContent` (what `webPush.transformNotification` returns).
+`@xtr-dev/payload-notifications` exports `notificationsPlugin` (also the default export), the [server helpers](https://github.com/xtr-dev/payload-notifications/blob/main/docs/channels.md#server-helpers) with `UnknownChannelError`, and `CHANNEL_SUBSCRIPTIONS_SLUG`, the string `'channel-subscriptions'`.
+
+The main entry also exports these types: `NotificationsPluginOptions`, `NotificationChannel` (one entry of `channels`), `NotificationAudience` (`'user' | 'broadcast'`), `ChannelSubscriptionState` (a channel with `subscribed`, as the helpers return it), `ChannelSubscriptionUser` (a user document or id, as the helpers accept it), `WebPushConfig` and `PushNotificationContent` (what `webPush.transformNotification` returns).
 
 The `/client`, `/rsc` and `/sw.js` entry points are for web push and are listed in [WEBPUSH.md](https://github.com/xtr-dev/payload-notifications/blob/main/WEBPUSH.md#exports).
 

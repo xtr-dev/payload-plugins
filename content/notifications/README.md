@@ -64,11 +64,13 @@ const { docs } = await payload.find({
 
 The `where` is there for admins. An admin (by default a `users` document with `role: 'admin'`) may read every user's personal notifications, so without it an admin's inbox contains everyone's. For other users the result is the same with or without it.
 
-This adds the four collections (`notifications`, `notification-reads`, `channel-subscriptions` and `push-subscriptions`) and the read and subscription endpoints. Run a migration on Postgres or SQLite and regenerate your types afterwards. The [quick start](https://github.com/xtr-dev/payload-notifications/blob/main/docs/getting-started.md) goes through it step by step: making someone an admin, the migration, a script that creates and reads a notification, and the same inbox over REST.
+The plugin adds four collections (`notifications`, `notification-reads`, `channel-subscriptions` and `push-subscriptions`) and the read and subscription endpoints. Run a migration on Postgres or SQLite and regenerate your types afterwards. The [quick start](https://github.com/xtr-dev/payload-notifications/blob/main/docs/getting-started.md) goes through it step by step: making someone an admin, the migration, a script that creates and reads a notification, and the same inbox over REST.
 
 ## Live demo
 
-[Kiln](https://kiln.xtr.dev/) is a demo site for a made-up ceramics studio, built on Payload with this plugin and five other xtr-dev plugins. A signed-in member has a notification inbox in My studio and a bell with the unread count in the site header, and can switch off two of the four channels (Class reminders and Studio news) in their settings. [/login](https://kiln.xtr.dev/login) has a demo account picker. [/showcase#notifications](https://kiln.xtr.dev/showcase#notifications) shows how it is wired, and the plugin is configured in [`src/plugins/notifications.ts`](https://github.com/xtr-dev/payload-showcase/blob/main/src/plugins/notifications.ts).
+[Kiln](https://kiln.xtr.dev/) is a demo site for a made-up ceramics studio, built on Payload with this plugin and five other xtr-dev plugins. A signed-in member has a notification inbox in My studio and a bell with the unread count in the site header, and can switch off two of the four channels (Class reminders and Studio news) in their settings.
+
+[/login](https://kiln.xtr.dev/login) has a demo account picker. [/showcase#notifications](https://kiln.xtr.dev/showcase#notifications) shows how it is wired, and the plugin is configured in [`src/plugins/notifications.ts`](https://github.com/xtr-dev/payload-showcase/blob/main/src/plugins/notifications.ts).
 
 ## Documentation
 
@@ -110,7 +112,7 @@ This is a 0.x package: a minor version can contain breaking changes. Read [UPGRA
 
 ## Development
 
-`pnpm install`, then `pnpm dev` for the dev app on SQLite, `pnpm test:int` for the vitest suites and `pnpm lint`. See [dev/README.md](https://github.com/xtr-dev/payload-notifications/blob/main/dev/README.md). Issues and source: <https://github.com/xtr-dev/payload-notifications>. Changes per release: [CHANGELOG.md](https://github.com/xtr-dev/payload-notifications/blob/main/CHANGELOG.md).
+Run `pnpm install` first. Then `pnpm dev` starts the dev app on SQLite, `pnpm test:int` runs the vitest suites and `pnpm lint` runs the linter. [dev/README.md](https://github.com/xtr-dev/payload-notifications/blob/main/dev/README.md) has the details. The source and the issue tracker are at <https://github.com/xtr-dev/payload-notifications>, and [CHANGELOG.md](https://github.com/xtr-dev/payload-notifications/blob/main/CHANGELOG.md) lists the changes per release.
 
 ## License
 

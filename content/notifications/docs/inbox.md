@@ -76,7 +76,7 @@ const { isRead, readAt } = await response.json()
 
 For a personal notification the endpoints set `isRead` and `readAt` on the notification. For a broadcast they create or delete the user's **read receipt**, a row in `notification-reads` that says one user has read one broadcast, so other users are unaffected. There is no endpoint that marks everything read.
 
-A recipient can also `PATCH` `isRead` on their own personal notification. Any write that sets `isRead` keeps `readAt` in step: it is set to the current time when the notification becomes read, unless the same write supplies one, and cleared when it becomes unread. A `PATCH` on a broadcast by a non-admin is refused with 403.
+A recipient can also `PATCH` `isRead` on their own personal notification. Any write that sets `isRead` keeps `readAt` in step. The plugin sets `readAt` to the current time when the notification becomes read, unless the same write supplies a value, and clears it when the notification becomes unread. A non-admin who sends a `PATCH` on a broadcast gets 403.
 
 ## Unread notifications and the unread count
 
@@ -119,4 +119,8 @@ const { totalDocs: unreadCount } = await payload.count({
 
 Pass the same `where` to `payload.find` to list the unread notifications. The query loads one read receipt, and sends one id, for every broadcast the user has read. [Deleting old broadcasts](https://github.com/xtr-dev/payload-notifications/blob/main/docs/reference.md#deleting-old-notifications) deletes their read receipts and keeps that number down.
 
-To give the browser a badge count, run the same count in a handler in the `endpoints` array of your Payload config: answer 401 when `req.user` is missing, call `unreadWhere(req.payload, req.user)`, and pass `req` in place of `user` to `req.payload.count`.
+To give the browser a badge count, run the same count in a handler in the `endpoints` array of your Payload config. The handler:
+
+1. Answers 401 when `req.user` is missing.
+2. Calls `unreadWhere(req.payload, req.user)`.
+3. Passes `req` in place of `user` to `req.payload.count`.

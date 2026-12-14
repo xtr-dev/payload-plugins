@@ -1,12 +1,12 @@
 # Web Push Notifications
 
-Optional web push delivery for `@xtr-dev/payload-notifications`: browsers subscribe through the plugin's endpoints, and new notifications can be pushed to their recipients automatically.
+Optional web push delivery for `@xtr-dev/payload-notifications`: browsers subscribe through the plugin's endpoints, and the plugin can push new notifications to their recipients automatically.
 
 Web push shows a system notification in the user's browser, even when your site is not open. It is off until you set `webPush.enabled: true` and supply VAPID keys, the key pair that identifies your server to the browsers' push services. What to know before you start:
 
 - With `webPush` left out or `enabled: false`, there are no push endpoints, nothing is sent, and `push-subscriptions` is admin-only.
-- `autoPush: true` pushes each newly created personal notification to the browsers of its `recipient`. Broadcasts are not pushed unless you supply your own subscription lookup (`webPush.findSubscriptions`).
-- A failed push never fails the create. The notification is stored and the failure is logged through `payload.logger`.
+- `autoPush: true` pushes each newly created personal notification to the browsers of its `recipient`. The plugin does not push broadcasts unless you supply your own subscription lookup (`webPush.findSubscriptions`).
+- A failed push never fails the create. The plugin stores the notification and logs the failure through `payload.logger`.
 - The `web-push` package is a dependency of this one, so there is nothing else to install.
 
 ## 1. VAPID keys
@@ -65,16 +65,16 @@ transformNotification: (notification) => ({
 }),
 ```
 
-The service worker handles the `view` and `dismiss` actions; `data.url` is opened on click, and `data.trackClose` with `data.id` reports a close to `/track`.
+The service worker handles the `view` and `dismiss` actions. On a click it opens `data.url`. When `data.trackClose` and `data.id` are set, it reports a close to `/track`.
 
 ## Automatic pushes
 
-With `autoPush`, each newly created notification is pushed:
+With `autoPush`, the plugin pushes each newly created notification:
 
-- **Default:** to the active subscriptions of its `recipient`. When the notification has a `channel`, a subscription that lists channels is skipped unless it lists that one; a subscription without channels receives every channel. A notification without a recipient, such as a broadcast, is **not** pushed unless you set `findSubscriptions`. A recipient who opted out of the notification's channel ([channel subscriptions](https://github.com/xtr-dev/payload-notifications/blob/main/docs/channels.md#channel-subscriptions)) gets no push, whatever their devices' `channels` say.
-- **With `findSubscriptions`:** to the subscription documents it returns. Channel opt-outs are not applied for you here; check `isSubscribedToChannel` from the main entry if they should be.
+- **Default:** to the active subscriptions of its `recipient`. When the notification has a `channel`, a subscription that lists channels is skipped unless it lists that one. A subscription without channels receives every channel. A notification without a recipient, such as a broadcast, is **not** pushed unless you set `findSubscriptions`. A recipient who opted out of the notification's channel ([channel subscriptions](https://github.com/xtr-dev/payload-notifications/blob/main/docs/channels.md#channel-subscriptions)) gets no push, whatever their devices' `channels` say.
+- **With `findSubscriptions`:** to the subscription documents it returns. The plugin does not apply channel opt-outs here. Call `isSubscribedToChannel` from the main entry in your function if they should apply.
 
-Failures are logged through `payload.logger` and never fail the create. The log lines carry ids and status codes, not the title or body. Subscriptions that answer 404 or 410 are marked `isActive: false`.
+The plugin logs failures through `payload.logger`, and a failure never fails the create. The log lines carry ids and status codes, not the title or body. When the push service answers 404 or 410 for a subscription, the plugin sets that subscription to `isActive: false`.
 
 Example: push personal notifications to their recipient and broadcasts to every subscriber, filtered by channel.
 
@@ -107,11 +107,11 @@ const require = createRequire(import.meta.url)
 copyFileSync(require.resolve('@xtr-dev/payload-notifications/sw.js'), 'public/sw.js')
 ```
 
-The same code is exported as the `serviceWorkerCode` string from `/client`. The worker shows pushes, opens `data.url` on click (focusing an open tab with that URL), and posts closes to `/api/push-notifications/track` when `data.trackClose` is set; that request is authenticated by the user's same-origin auth cookie.
+The same code is exported as the `serviceWorkerCode` string from `/client`. The worker shows pushes, opens `data.url` on click (focusing an open tab with that URL), and posts closes to `/api/push-notifications/track` when `data.trackClose` is set. The user's same-origin auth cookie authenticates that request.
 
 ### Icon and badge
 
-The worker uses the `icon` and `badge` from the push payload. Defaults for pushes without them can be set with query parameters on the registration URL:
+The worker uses the `icon` and `badge` from the push payload. To set defaults for pushes without them, add query parameters to the registration URL:
 
 ```typescript
 new ClientPushManager(vapidPublicKey, {
@@ -172,7 +172,7 @@ await push.sendToRecipient(userId, 'Order shipped', 'Your order #12345 is on its
 
 ## Endpoints
 
-Registered only when `webPush.enabled` is true. There is no HTTP endpoint for sending pushes. Where auth is required, a request without a session gets 401, and a signed-in user who is not a document of the `users` collection gets 403.
+The plugin registers these endpoints only when `webPush.enabled` is true. There is no HTTP endpoint for sending pushes. Where auth is required, a request without a session gets 401, and a signed-in user who is not a document of the `users` collection gets 403.
 
 | Endpoint | Auth | Body |
 |----------|------|------|

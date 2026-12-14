@@ -28,7 +28,7 @@ All three need a signed-in user of `users` (401 without a session, 403 for a use
 | `POST /api/channel-subscriptions/me/:channel` | Subscribes. `{ channel, subscribed: true }` |
 | `DELETE /api/channel-subscriptions/me/:channel` | Opts out. `{ channel, subscribed: false }` |
 
-A channel id that is not configured gets 404. Admins manage other users' rows through the collection's standard API or the admin panel.
+A request for a channel id that is not configured gets 404. Admins manage other users' rows through the collection's standard API or the admin panel.
 
 ## Server helpers
 

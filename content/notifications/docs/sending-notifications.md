@@ -13,7 +13,7 @@ Who can see a notification depends on its `audience`:
 | no `recipient`, `audience: 'user'` | Visible to admins only. An `audience` you pass is kept, so the missing recipient does not make this a broadcast |
 | `recipient` set, `audience: 'broadcast'` | Rejected with a `ValidationError` (HTTP 400): "A broadcast cannot have a recipient." |
 
-The audience is set from the recipient only on create, and only when you leave it out. It does not change when the recipient is removed later.
+The plugin derives `audience` from the recipient only on create, and only when you leave `audience` out. It does not change when the recipient is removed later.
 
 - **Several users, but not all.** There is no audience for a list or a segment. Create one personal notification per user.
 - **New users and old broadcasts.** A user who signs up today sees every broadcast ever sent, and all of them count as unread. The [unread query](https://github.com/xtr-dev/payload-notifications/blob/main/docs/inbox.md#unread-notifications-and-the-unread-count) shows how to leave out broadcasts from before the user existed. Delete broadcasts you no longer want anyone to see.

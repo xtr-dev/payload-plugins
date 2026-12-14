@@ -49,13 +49,19 @@ const taken = await executeSqlUpdate(
 | `sqlIdLiteral(payload, id)` | Writes a document id as a literal. It does not convert the id. The literal has the type of the value you pass, and Postgres refuses to compare a column with a literal of another type (an integer column with `'abc'`), so pass the id in the type the collection uses. Text ids can hold any characters, such as `user@example.com`. |
 | `sqlIdentifier(name)` | Puts a table or column name in double quotes, with any double quote in the name doubled. |
 
-`resolveSqlTable` returns the quoted table name, with the Postgres schema when the adapter uses one, or `undefined` when the table or one of the columns is missing. Pass it the table name Payload derives by default (`toSnakeCase(slug)`), also for a collection with a custom `dbName`: the function returns the custom name. `columns` are column names, not field names. Localized fields and fields with `hasMany` are stored in other tables, so their columns are missing. When the function returns `undefined`, decide in your plugin whether to fail or to use a weaker fallback.
+`resolveSqlTable` returns the quoted table name, with the Postgres schema when the adapter uses one, or `undefined` when the table or one of the columns is missing. Pass it the table name Payload derives by default (`toSnakeCase(slug)`), also for a collection with a custom `dbName`: the function returns the custom name.
 
-When the database refuses a statement, `executeSqlUpdate` throws an error whose message is `The database refused the statement:` followed by the database's reason, and whose `cause` is the database's own error. The statement and its values are not in the message. The request's transaction stays usable. On Postgres, a failed statement otherwise leaves a transaction able only to roll back, so `executeSqlUpdate` runs the statement inside a savepoint (a point in the transaction that can be rolled back to) and rolls back to it. The savepoint does not cover statements you send another way, so do not run those on the same transaction at the same time.
+`columns` are column names, not field names. Localized fields and fields with `hasMany` are stored in other tables, so their columns are missing. When the function returns `undefined`, decide in your plugin whether to fail or to use a weaker fallback.
+
+When the database refuses a statement, `executeSqlUpdate` throws an error whose message is `The database refused the statement:` followed by the database's reason, and whose `cause` is the database's own error. The statement and its values are not in the message. The request's transaction stays usable.
+
+On Postgres, a failed statement leaves a transaction able only to roll back. To keep the transaction usable, `executeSqlUpdate` runs the statement inside a savepoint (a point in the transaction that can be rolled back to) and rolls back to it. The savepoint does not cover statements you send another way, so do not run those on the same transaction at the same time.
 
 ## The transaction handle
 
-`getTransactionSession<TSession>(payload, req)` returns the handle of the request's open transaction: the Drizzle transaction on Postgres and SQLite, and the `ClientSession` (a type of the `mongodb` driver package) on MongoDB, which you pass as `{ session }` to a Mongoose model. It returns `undefined` when the request has no open transaction or the adapter keeps no registry of its transactions. Prefer `executeSqlUpdate` for SQL. Use the handle for what it cannot do, such as the retry example on MongoDB, with an operator like `$inc`:
+`getTransactionSession<TSession>(payload, req)` returns the handle of the request's open transaction: the Drizzle transaction on Postgres and SQLite, and the `ClientSession` (a type of the `mongodb` driver package) on MongoDB, which you pass as `{ session }` to a Mongoose model. It returns `undefined` when the request has no open transaction or the adapter keeps no registry of its transactions.
+
+Prefer `executeSqlUpdate` for SQL. Use the handle for what it cannot do, such as the retry example on MongoDB, with an operator like `$inc`:
 
 ```ts
 import type { MongooseAdapter } from '@payloadcms/db-mongodb'

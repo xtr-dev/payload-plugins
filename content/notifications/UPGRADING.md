@@ -24,8 +24,10 @@ No schema change.
 
 No schema change.
 
-- **Deleting a broadcast that has read receipts works on SQLite and Postgres.** Up to 0.4.0 the delete failed there with a NOT NULL error on `notification_reads.notification_id`: by id it threw, and a bulk delete listed the broadcast in `errors` on SQLite and failed as a whole on Postgres. The receipts are now deleted before the notification, in the same transaction, by a `beforeDelete` hook that runs after any `beforeDelete` hooks you add through `collectionOverrides.notifications`. If you delete the receipts yourself first, as the README of 0.4.0 told you to, you can remove that step. Leaving it in does no harm. MongoDB was not affected.
-- **A user or notification is not deleted when its clean-up fails.** If one of the documents that are deleted along with it cannot be deleted, for example because a `beforeDelete` hook of yours on `notification-reads` throws, the delete now fails with an error that names the collection. Before, the failure was ignored, which on MongoDB left that document behind.
+- **Deleting a broadcast that has read receipts works on SQLite and Postgres.** Up to 0.4.0 the delete failed there with a NOT NULL error on `notification_reads.notification_id`: by id it threw, and a bulk delete listed the broadcast in `errors` on SQLite and failed as a whole on Postgres. A `beforeDelete` hook of the plugin now deletes the receipts before the notification, in the same transaction. The hook runs after any `beforeDelete` hooks you add through `collectionOverrides.notifications`.
+
+  If you delete the receipts yourself first, as the README of 0.4.0 told you to, you can remove that step. Leaving it in does no harm. MongoDB was not affected.
+- **A user or notification is not deleted when its clean-up fails.** If the plugin cannot delete one of the documents that go with it, for example because a `beforeDelete` hook of yours on `notification-reads` throws, the delete now fails with an error that names the collection. Before, the plugin ignored the failure, which on MongoDB left that document behind.
 
 ## 0.4.0
 
@@ -34,7 +36,7 @@ No schema change.
 - **Users of other auth collections are refused.** Before, the access rules compared only the id and `role` of the signed-in user, so a user of a second auth collection could read broadcasts, was treated as the `users` document with the same id, and was an admin with `role: 'admin'`. Such a user now gets 403 from the four collections and the plugin's endpoints. If your admins live in another auth collection, set [`isAdmin`](https://github.com/xtr-dev/payload-notifications/blob/main/docs/access.md#using-a-different-admin-rule), for example `isAdmin: ({ req }) => req.user?.collection === 'admins'`.
 - **New option `isAdmin`.** If you worked around the fixed `role === 'admin'` check with `collectionOverrides`, you can replace the overrides with it. Without the option nothing changes for `users` documents.
 - **`readAt` follows `isRead`** on every write that sets `isRead`, not only through the read endpoints.
-- **Web push with channels on Postgres and MongoDB.** The default delivery (automatic pushes and `WebPushManager.sendToRecipient`) of a push with a `channel` failed on Postgres, and on MongoDB skipped browsers that subscribed without choosing channels. Both are delivered from 0.4.0. A recipient with more than 10 active push subscriptions is pushed on all of them, where earlier versions stopped at 10.
+- **Web push with channels on Postgres and MongoDB.** The default delivery (automatic pushes and `WebPushManager.sendToRecipient`) of a push with a `channel` failed on Postgres, and on MongoDB skipped browsers that subscribed without choosing channels. From 0.4.0 the plugin delivers both. A recipient with more than 10 active push subscriptions gets the push on all of them, where earlier versions stopped at 10.
 - **Push logging.** The automatic push no longer writes to the console. It logs through `payload.logger`: progress at `debug`, failed sends at `warn`, and never the title or body.
 - **Clean-up with Payload's default `users` collection.** The plugin wraps `onInit` to attach the user-delete clean-up there. Your own `onInit` runs first.
 
@@ -50,7 +52,7 @@ No schema change.
 - **Stricter access:** non-admin users can no longer create notifications, read other users' notifications, or update broadcasts. Mark notifications read with `POST /api/notifications/:id/read`. To keep the 0.1 behaviour, override `access` through `collectionOverrides.notifications`.
 - **Notifications targeted through `findSubscriptions`** without a recipient are created as broadcasts, which every signed-in user can read. Pass `audience: 'user'` to make them admin-only.
 - **Push:** default pushes link to `webPush.notificationUrl` (default `/`) and set no icon, badge or actions. See [WEBPUSH.md](https://github.com/xtr-dev/payload-notifications/blob/main/WEBPUSH.md#icon-and-badge).
-- **Backfill `audience` on existing rows.** Rows created before 0.2.0 have no `audience`. A row with a recipient stays visible to that recipient. A row without a recipient is visible only to admins until it is marked as a broadcast.
+- **Backfill `audience` on existing rows.** Rows created before 0.2.0 have no `audience`. A row with a recipient stays visible to that recipient. A row without a recipient is visible only to admins until you mark it as a broadcast.
 
   Do not mark every row without a recipient as a broadcast. A broadcast is readable by every signed-in user, and rows without a recipient are not all broadcasts:
 

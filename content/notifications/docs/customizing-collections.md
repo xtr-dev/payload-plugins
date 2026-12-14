@@ -19,7 +19,11 @@ notificationsPlugin({
 })
 ```
 
-`emailRecipient` is a hook you write. Return early unless `operation` is `'create'` and `doc.recipient` is set (a broadcast has none), check [`isSubscribedToChannel`](https://github.com/xtr-dev/payload-notifications/blob/main/docs/channels.md#server-helpers) when `doc.channel` is set, and catch the error of `req.payload.sendEmail`, because an error thrown from the hook makes the create fail.
+`emailRecipient` is a hook you write. It should:
+
+- Return early unless `operation` is `'create'` and `doc.recipient` is set (a broadcast has none).
+- Check [`isSubscribedToChannel`](https://github.com/xtr-dev/payload-notifications/blob/main/docs/channels.md#server-helpers) when `doc.channel` is set.
+- Catch the error of `req.payload.sendEmail`, because an error thrown from the hook makes the create fail.
 
 ## Recipient-editable fields
 
