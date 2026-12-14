@@ -1,26 +1,13 @@
 {
   "tag": "v0.10.0",
-  "ref": "a2b82b863a3ba7bd2c1d35225f464ca08b3f73ff",
+  "ref": "v0.10.0",
   "version": "0.10.0",
   "published": "2026-12-14T10:35:33Z",
   "docs": [
-    "docs/access-control.md",
-    "docs/checkout.md",
     "docs/collections.md",
-    "docs/concepts.md",
-    "docs/coupons.md",
     "docs/database.md",
-    "docs/getting-started.md",
     "docs/helpers.md",
-    "docs/limits.md",
-    "docs/options.md",
     "docs/order-rejections.md",
-    "docs/payments.md",
-    "docs/prices-and-tax.md",
-    "docs/products.md",
-    "docs/quantities.md",
-    "docs/security.md",
-    "docs/stock.md",
     "UPGRADING.md"
   ]
 }
