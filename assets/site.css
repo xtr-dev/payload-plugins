@@ -23,10 +23,11 @@ a:hover { text-decoration-color: var(--yellow); }
 
 /* The sidebar carries the site name at the top and the outside links at the bottom; there is no top bar. */
 .side .brand, .side .out { font-family: var(--font-mono); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
-.side .brand { white-space: nowrap; font-size: 11px; letter-spacing: .06em; display: flex; align-items: center; gap: 10px; margin-bottom: 28px; color: var(--white); text-decoration: none; }
+.side .brand { white-space: nowrap; font-size: 11px; letter-spacing: .06em; display: flex; align-items: center; gap: 10px; color: var(--white); text-decoration: none; }
 .side .out { display: flex; gap: 18px; margin: 32px 0 0; padding-top: 16px; border-top: 1px solid var(--line); }
 .side .out a { color: var(--muted); text-decoration: none; }
-.side .out a:hover, .side .brand:hover { color: var(--white); }
+.side .demo { flex: 1; white-space: nowrap; font-family: var(--font-mono); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); text-decoration: none; }
+.side .out a:hover, .side .brand:hover, .side .demo:hover { color: var(--white); }
 
 .shell { display: grid; grid-template-columns: 260px minmax(0, 1fr); max-width: 1240px; margin: 0 auto; }
 .side { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow: auto; padding: 28px 20px 40px; border-right: 1px solid var(--line); }
@@ -78,10 +79,28 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0; }
 .card .pkg, .card .sum { grid-column: 2 / 4; }
 .card .sum { font-size: 15px; color: #bdbdbd; }
 
+/* Collapsible sidebar. Wide screens show it unless the reader hid it (remembered in
+   localStorage as html.side-closed); narrow screens hide it until opened (html.side-open). */
+.side .top { display: flex; align-items: center; gap: 12px; margin-bottom: 28px; }
+.side-toggle { flex: none; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; background: none; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); cursor: pointer; }
+.side-toggle:hover, .side-toggle:focus-visible { color: var(--white); border-color: var(--muted); }
+.side-toggle span { width: 7px; height: 7px; border-left: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateX(1.5px) rotate(45deg); }
+.side-closed .shell { grid-template-columns: 56px minmax(0, 1fr); }
+.side-closed .side { padding-left: 14px; padding-right: 14px; border-right-color: transparent; }
+.side-closed .side .brand, .side-closed .side .demo, .side-closed .side-body { display: none; }
+.side-closed .side-toggle span { transform: translateX(-1.5px) rotate(-135deg); }
+
 @media (max-width: 860px) {
-  .shell { grid-template-columns: 1fr; }
-  .side { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  .shell, .side-closed .shell { grid-template-columns: 1fr; }
+  .side, .side-closed .side { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); padding: 16px 20px; }
+  .side .top { margin-bottom: 0; }
+  .side-closed .side .brand { display: flex; }
+  .side-closed .side .demo { display: block; }
   .side .toc { display: none; }
+  .side-body, .side-closed .side-body { display: none; margin-top: 24px; }
+  .side-open .side-body { display: block; }
+  .side-toggle span, .side-closed .side-toggle span { transform: translateY(-1.5px) rotate(-45deg); }
+  .side-open .side-toggle span { transform: translateY(1.5px) rotate(135deg); }
 }
 
 /* GitHub alert callouts ([!NOTE] etc.), coloured per kind like GitHub's own. */
