@@ -117,17 +117,25 @@ function layout({ title, description, depth, nav, body, plugin }) {
 ${plugin ? `<link rel="icon" href="${favicon(plugin)}" type="image/svg+xml">` : `<link rel="icon" href="${up}assets/favicon.ico" sizes="48x48">
 <link rel="icon" href="${up}assets/favicon.svg" type="image/svg+xml">`}
 <link rel="stylesheet" href="${up}assets/site.css">
+<script>try{if(localStorage.getItem('side')==='closed')document.documentElement.classList.add('side-closed')}catch{}</script>
 </head>
 <body>
 <div class="shell">
   <aside class="side" aria-label="Plugins">
-    <a class="brand" href="${up}index.html"><span class="px" aria-hidden="true"></span>xtr.dev / payload plugins</a>
-    <nav aria-label="Plugins">${nav}</nav>
-    <p class="out"><a href="https://xtr.dev/">xtr.dev</a><a href="https://github.com/xtr-dev">GitHub</a></p>
+    <div class="top">
+      <a class="brand" href="${up}index.html" aria-label="All plugins" title="All plugins"><span class="px" aria-hidden="true"></span></a>
+      <a class="demo" href="https://kiln.xtr.dev/">Live demo: Kiln ↗</a>
+      <button class="side-toggle" type="button" aria-controls="side-body" aria-expanded="true" aria-label="Hide the menu"><span aria-hidden="true"></span></button>
+    </div>
+    <div class="side-body" id="side-body">
+      <nav aria-label="Plugins">${nav}</nav>
+      <p class="out"><a href="https://xtr.dev/">xtr.dev</a><a href="https://github.com/xtr-dev">GitHub</a></p>
+    </div>
   </aside>
   <main class="doc">${body}</main>
 </div>
 <script src="${up}assets/toc.js" defer></script>
+<script src="${up}assets/side.js" defer></script>
 </body>
 </html>
 `
