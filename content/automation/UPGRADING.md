@@ -6,6 +6,102 @@ Until 1.0, minor versions (0.x) can contain breaking changes.
 
 A schema change needs a migration on Postgres and SQLite: run `payload migrate:create`, review the file, then `payload migrate`. In development with schema push, Payload applies the change on the next start. MongoDB needs nothing unless an entry says so.
 
+## 0.13.0
+
+The next release is 0.13.0. A caret range does not reach it: for a 0.x version npm and pnpm read `^0.11.0` as "0.11.x only" and `^0.12.0` as "0.12.x only". To get the changes below, raise the range in your `package.json` to `^0.13.0` yourself.
+
+After installing, run `payload generate:importmap` (see [The Webhook Secret input](#the-webhook-secret-input-works-in-the-admin-panel-and-masks-what-you-type)).
+
+### Node.js 18 and 20 are no longer supported
+
+**Breaking for a project on Node.js 18 or 20, or on an older release of 22 or 24.** `engines.node` was `^18.20.2 || >=20.9.0` and is now `^22.23.5 || ^24.22.3 || >=26.13.1`: Node.js 22 from 22.23.5, Node.js 24 from 24.22.3, or 26.13.1 and newer. `node --version` shows what your project runs on.
+
+It is the range Payload 3.94.0 to 3.96.0 declare. The plugin's tests run on Payload 3.96.0 and on Node.js 22, and no CI job ever ran the plugin on Node.js 18 or 20, so the old range promised versions that nothing checked.
+
+What you see on a Node.js outside the range: npm prints `npm warn EBADENGINE Unsupported engine` for the package and installs it anyway, and pnpm installs it without a message. With `engine-strict` set, both refuse to install: npm with `EBADENGINE`, pnpm with `ERR_PNPM_UNSUPPORTED_ENGINE`. No code was changed for this, so nothing new fails at run time.
+
+What to do: move the project to a Node.js release in the range. If you cannot yet, stay on 0.12.0, the last version that declares the old range.
+
+For an older Payload this is stricter than Payload's own requirement. The plugin still accepts `payload` `^3.79.1`. Payload 3.79.1 to 3.90 declare `^18.20.2 || >=20.9.0`, 3.91 declares `>=20.18.1`, and 3.92 and 3.93 declare `^22.23.4 || >=24.22.1`. A project on Payload 3.79.1 to 3.93 and on Node.js 20 satisfies Payload but not this package: it gets the engines warning from the plugin alone, and with `engine-strict` the install fails. The peer range was left as it is on purpose, so such a project gets no unmet-peer warning for Payload. The plugin's tests run on Payload 3.96.0 only; 3.79.1 to 3.95 are accepted and not tested.
+
+No schema change.
+
+### Duplicating a workflow
+
+**Breaking for code that duplicates a workflow with `payload.duplicate`:** the copy no longer references the original's step and trigger documents, it is disabled, and it does not run as `system`.
+
+**Duplicate** on a seeded workflow failed with `400 The following field is invalid: runAs` for every user without the `runAs.allowSystem` permission, because the copy asked for `system`. For a user with that permission it made a copy that ran as `system`. A second duplicate of a workflow with a slug failed on the unique `slug`, because both copies got the same one. And a copy referenced the same step and trigger documents as its original, so one event ran both workflows, and the steps of a copy of a read-only workflow could not be edited.
+
+A duplicate is now a workflow of its own, in the admin panel, through REST and GraphQL and with `payload.duplicate`:
+
+- **Steps and triggers:** each step document and trigger document the original uses is copied, and the duplicate uses the copies. A copy has the original's name followed by ` (copy)`. Step slugs, dependencies, conditions and `inputOverrides` are on the workflow and stay as they are. A workflow step without a `stepName` gets the original step document's name as its `stepName`, so expressions that name a step by its display name still resolve.
+- **`enabled`: `false`.** The copied triggers listen to the same events as the original's, and the disabled copy keeps one event from running both. Enable the copy when it should run. A copy made in the admin panel is a draft as well, as before.
+- **Webhook triggers:** the copied trigger gets the original's path followed by `-copy-` and six random characters, and no secret. The endpoint answers `401` for it until a secret is set. Until then the trigger document cannot be saved without one.
+- **Scheduled triggers:** `lastFiredAt` of the copied trigger is the time of the copy.
+- **`name`:** the original's followed by ` (copy)`.
+- **`slug`:** the original's followed by `-copy-` and six random characters, instead of Payload's ` - Copy`.
+- **`runAs`:** `trigger-user` when the original has it, otherwise the mode of a new workflow, which is `author` for a user. `system` is never copied. A user who may choose `system` can set it on the copy.
+- **`runAsAuthor`:** the user who made the copy.
+- **`readOnly`:** `false`.
+
+A duplicate made with access control (the admin panel, REST, GraphQL, the Local API with `overrideAccess: false`) needs a user who may read the original's steps and triggers and create steps and triggers. Otherwise it is refused with status 403. With the plugin's default access, every user who may duplicate a workflow may do both.
+
+The copies are written in the database transaction of the duplicate. On a database without transactions (SQLite unless you configured `transactionOptions`), a duplicate that fails at the last moment, for example in an `afterChange` hook of yours, can leave copied steps and triggers behind that no workflow uses.
+
+What to do:
+
+- In the admin panel: nothing. After duplicating, enable the copy and publish it, and give a copied webhook trigger a secret.
+- Code that calls `payload.duplicate` on a workflow: pass what you want different in `data`, which wins over these defaults. `data: { enabled: true }` makes a copy that runs at once, and `data: { runAs: 'system' }` one that runs as `system`. A trigger or step document you name in `data` that the original does not use is used as it is, not copied. Set the secret of a copied webhook trigger with `payload.update` on `automation-triggers` (`data: { webhookSecret }`).
+- Copies made with a version of `main` between 0.12.0 and this release still share their steps and triggers with the original. No released version made such copies.
+
+No schema change.
+
+### A trigger or step that fails validation is refused with status 400
+
+Saving a trigger document that breaks one of these rules used to answer `500 Something went wrong.`, and the admin form stayed as it was without a message. The same save now answers `400` with a Payload validation error that names the field:
+
+| Rule | Field |
+|---|---|
+| A collection hook trigger needs a collection | `collectionSlug` |
+| A global hook trigger needs a global | `globalSlug` |
+| A hook trigger needs a hook | `hook` |
+| A scheduled trigger needs a schedule, and the schedule must be a cron expression | `schedule` |
+| The time zone of a scheduled trigger must be an IANA zone | `timezone` |
+| A webhook trigger needs a path, and the path is one segment without whitespace | `webhookPath` |
+| A webhook trigger needs a secret | `webhookSecret` |
+
+A step document without a `type` is refused the same way, by the field's own `required` rule (`400`, field `type`).
+
+In the admin panel a toast says `The following field is invalid:` followed by the field's label (`Webhook Secret`, `Schedule`), and the message appears at the field. The form can only mark the field when the response still carries Payload's validation error as Payload built it, with `name: "ValidationError"` and `data.errors`. If your app returns only the `message` of an error (seen in a production build that loaded two copies of Payload), the toast is all the form shows, for these errors and for Payload's own.
+
+The validation errors the plugin raises for a workflow's `runAs` and for the slugs of its steps carry the field's label too: their message now reads `The following field is invalid: Run As` and `… Steps 2 > Slug`, where it used to name `runAs` and `steps.1.slug`. The `path` of each error is unchanged.
+
+What to do: nothing, unless code of yours reads the message of the error a Local API call throws for one of these saves. For a trigger, the error is now a Payload `ValidationError`: its `message` is `The following field is invalid: <label>`, and the sentence that used to be the message (for example `Webhook path must be a single path segment without whitespace`) is in `error.data.errors[0].message`, next to the field in `error.data.errors[0].path`.
+
+### The Webhook Secret input works in the admin panel and masks what you type
+
+On Payload versions that make virtual fields read-only in the admin panel (seen in 3.94.2 and 3.96.0), the **Webhook Secret** input of a trigger was disabled, so a webhook trigger could only be created, and its secret only rotated, through the API. The input is enabled again.
+
+The input is now a password input: the secret shows as dots while you type, and the browser does not offer earlier values. For that the field is rendered by a component of the plugin, `@xtr-dev/payload-automation/client#WebhookSecretField`.
+
+**What to do: run `payload generate:importmap` and commit the result.** With an import map that lacks the component, the admin panel shows no Webhook Secret input at all, in development too, and Payload logs `getFromImportMap: PayloadComponent not found in importMap` for it.
+
+Nothing else about the secret changes: the field is still a text field in the API, only its hash is stored, and no response returns the secret or the hash after a save. While a trigger form is being edited, the admin panel sends the form's values to your server to validate them and gets them back, the typed secret included. Payload's forms work that way for every field, and the plugin cannot keep one field out of it.
+
+No schema change.
+
+### `jsonata` 2.2.1 or newer is installed
+
+The plugin evaluates the expressions in conditions and step inputs with [`jsonata`](https://www.npmjs.com/package/jsonata), on your server. Its dependency range was `^2.1.0` in every version from 0.0.45 to 0.12.0 and is now `^2.2.1`.
+
+`jsonata` 2.1.0 to 2.2.0 have five published advisories. Three of them let a crafted expression run arbitrary code ([GHSA-8gq3-vp5j-2grp](https://github.com/advisories/GHSA-8gq3-vp5j-2grp), [GHSA-2943-5xfg-gq5f](https://github.com/advisories/GHSA-2943-5xfg-gq5f), [GHSA-66mm-25pp-rfff](https://github.com/advisories/GHSA-66mm-25pp-rfff)), one lets an input to `$toMillis` exhaust the server ([GHSA-86vw-mfpg-wwv9](https://github.com/advisories/GHSA-86vw-mfpg-wwv9)), and one is a prototype pollution ([GHSA-663r-x48j-fg8p](https://github.com/advisories/GHSA-663r-x48j-fg8p)). In this plugin an expression is written by whoever may create or edit a workflow, a step or a trigger, so with a vulnerable `jsonata` those users could run code on the server.
+
+Whether your project has a vulnerable version depends on when its lockfile resolved `jsonata`: 2.2.1 came out on 19 May 2026, and a lockfile written before that day keeps 2.1.0, 2.1.1 or 2.2.0 until something updates it. `pnpm why jsonata` or `npm ls jsonata` shows the installed version.
+
+What to do: nothing after installing this release, which cannot resolve to a version below 2.2.1. If you stay on an older version of the plugin for now, run `pnpm update jsonata` or `npm update jsonata`; the old range accepts the fixed versions.
+
+No schema change.
+
 ## 0.12.0
 
 ### The `./rsc`, `./views` and `./fields` entry points are gone

@@ -78,7 +78,7 @@ The `where` is there for admins. An admin (by default a `users` document with `r
 |---|---|
 | Payload | `^3.37.0` (peer dependency). The test suite runs on 3.94.2. No older version in the range has been tried |
 | React | `^18.2.0 \|\| ^19.0.0` (peer dependency). Only the web push React hook uses it |
-| Node.js | `^18.20.2 \|\| >=20.9.0`. The package is ESM only |
+| Node.js | `^22.23.5 \|\| ^24.22.3 \|\| >=26.13.1`. The package is ESM only |
 | Database | MongoDB, Postgres and SQLite adapters. CI runs on SQLite. The access rules, the quick start and the [unread query](#unread-notifications-and-the-unread-count) were also run on Postgres 16 and MongoDB 7 |
 | `users` collection | Your own auth collection with that slug, or the one Payload adds when you define no auth collection at all |
 | Admins | The plugin lets admins read and manage every user's notification data, so it must know who they are: a `role` field on `users` with the value `'admin'`, or your own rule in the [`isAdmin` option](#using-a-different-admin-rule) |

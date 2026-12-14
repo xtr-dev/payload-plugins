@@ -35,6 +35,18 @@ The `http-request-step` and `send-email` steps involve no access control and beh
 | Local API without `overrideAccess: false`, without a `user` | `system` |
 | Local API with a `user` (or a `req` that carries one) | `author` |
 | A stored workflow without a `runAs` value | `system` |
+| Duplicate (admin panel, REST, GraphQL or `payload.duplicate`) | `trigger-user` when the original runs as the trigger user. Otherwise the mode of a new workflow saved the same way, so `author` for a user. |
+
+A duplicate never takes `system` or the author over from the original. Someone who duplicates a seeded workflow gets a copy that runs with their own access, and its author is the user who made the copy. A user with the [`allowSystem` permission](#who-may-choose-system) can set the copy to `system` afterwards. A duplicate request that itself sends `runAs: 'system'` is checked like any other save.
+
+A duplicate also gets its own step documents and trigger documents, copied from the original's, so the rules for [trigger and step documents](#trigger-and-step-documents-of-a-workflow) let the user who made the copy edit them: they are used by that user's workflow only. The copies are made with the access of the user who duplicates:
+
+- The user must be allowed to read each step and trigger document of the original, and to create steps and triggers. Otherwise the duplicate is refused with status 403 and nothing is created. Without this rule a duplicate would hand a user documents they could not have made by hand, or the configuration of a step they may not read.
+- A field of a step or trigger that the user may not read is not copied, and every rule your config has for creating a step or trigger applies to the copy.
+- A copied webhook trigger has no secret, and the webhook endpoint answers `401` for it until the user sets one. The original's secret is stored as a hash and is never copied.
+- A step document has no access setting of its own: it acts with the access of the workflow that uses it. A copied step therefore acts as the copy's user, never as `system` or as the original's author.
+
+Code that calls `payload.duplicate` without `overrideAccess: false` is not asked for these permissions.
 
 ## The author
 

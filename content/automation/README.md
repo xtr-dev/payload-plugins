@@ -38,7 +38,8 @@ workflowsPlugin({
 ## Requirements
 
 - Payload `^3.79.1`, with `react` `^19.0.0` and (for the admin panel) `@payloadcms/ui` `^3.79.1`. The plugin does not depend on Next.js itself.
-- Node.js `^18.20.2` or `>=20.9.0`.
+- Node.js `^22.23.5`, `^24.22.3` or `>=26.13.1`: Node.js 22 from 22.23.5, Node.js 24 from 24.22.3, or 26.13.1 and newer. This is what Payload 3.94 to 3.96 need, and it is stricter than what Payload 3.79.1 to 3.93 need themselves: a project on such a Payload and on Node.js 20 satisfies Payload, and still gets an engines warning from the plugin on install (an error with `engine-strict`).
+- The plugin's tests run on Payload 3.96.0 only. Payload 3.79.1 to 3.95 are accepted by the peer range and not tested.
 - Any Payload database adapter: MongoDB, Postgres (no extension needed) or SQLite. On a database without transactions a workflow can run for an operation that fails afterwards; see [Transactions](#transactions).
 - No environment variables are required.
 
@@ -73,7 +74,7 @@ export default buildConfig({
 
 With the default settings you need no `jobs` configuration and no job runner: steps run inside the request that triggered them. If your config has a `jobs` key of its own (for `autoRun`, say), the plugin adds its tasks to it and keeps your settings; a `tasks` array is not needed.
 
-**3. Create the database tables** (Postgres and SQLite; MongoDB needs nothing). The plugin adds four collections, and four fields on `payload-jobs`, the collection of Payload's job queue. Run `pnpm payload migrate:create automation`, then `pnpm payload migrate`. In development with schema push (the default of the SQL adapters outside production) Payload creates the tables on the next start and you can skip both. Then run `pnpm payload generate:importmap`, because the admin panel loads three components from the plugin, and `pnpm payload generate:types` if you use generated types.
+**3. Create the database tables** (Postgres and SQLite; MongoDB needs nothing). The plugin adds four collections, and four fields on `payload-jobs`, the collection of Payload's job queue. Run `pnpm payload migrate:create automation`, then `pnpm payload migrate`. In development with schema push (the default of the SQL adapters outside production) Payload creates the tables on the next start and you can skip both. Then run `pnpm payload generate:importmap`, because the admin panel loads four components from the plugin, and `pnpm payload generate:types` if you use generated types.
 
 **4. Define a workflow.** Workflows can be built in the admin panel or defined in code. This one is defined in code, in the file of your Payload config or a module it imports, and the `seedWorkflows` option creates it at startup:
 
@@ -147,6 +148,15 @@ Without the `dependencies` line, `log-email` starts before `send-email` has an o
 
 **Two ways to write a workflow.** In the admin panel you create the workflow and its trigger and step documents yourself. A `seedWorkflows` entry, as in the quick start, describes all of them in one object: each entry of `triggers` (`type`, `parameters`, `condition`) becomes a trigger document, and each entry of `steps` (`name`, `slug`, `type`, `input`, `condition`, `dependencies`) becomes a step document, which gets `input` as its `config`, plus a workflow step, which gets the same `input` as its `inputOverrides`. Workflows created this way are read-only in the admin panel and the API, and are updated at startup when the code changes. The full format is in [SEEDING_WORKFLOWS.md](https://github.com/xtr-dev/payload-automation/blob/main/docs/SEEDING_WORKFLOWS.md).
 
+**Duplicating a workflow.** **Duplicate** in the admin panel makes a workflow that shares nothing with the original, and so do `POST /api/workflows/:id/duplicate`, GraphQL and `payload.duplicate`. Every step document and trigger document the original uses is copied, with ` (copy)` after its name, and the new workflow uses the copies. That is how you change a read-only workflow: duplicate it and edit the copy and its steps.
+
+- The copy is disabled (`enabled: false`), so an event the original listens to does not run both. Enable the copy when it is ready. A copy made in the admin panel is also a draft, which has to be published before it runs.
+- A copied webhook trigger gets a path of its own, the original's followed by `-copy-` and six random characters, and no secret. It answers `401` until you set a secret on it.
+- A copied scheduled trigger counts from the moment of the copy: occurrences before it do not fire.
+- The copy runs with the access of the user who made it, unless the original runs as the trigger user. See [run-as.md](https://github.com/xtr-dev/payload-automation/blob/main/docs/run-as.md#which-mode-a-workflow-gets).
+- You need permission to read the original's steps and triggers and to create steps and triggers. Without it the duplicate is refused with status 403 and nothing is created.
+- Deleting a workflow, a copy or any other, leaves its step and trigger documents in place. Delete those yourself when no workflow uses them.
+
 **Where steps run** is the plugin option `execution.mode`. With `'inline'` (the default) they run inside the hook or call that fired the trigger, which waits for them. With `'queue'` the trigger only stores a run with status `pending` and one extra job (`automation-workflow-run`); the steps run when your own Payload job runner processes that job, so nothing runs until you have one.
 
 ## Security
@@ -189,7 +199,7 @@ curl -X POST https://your-app.example/api/automation/webhooks/order-paid \
 
 - Responses: `404` for a path no trigger has, `401` without a valid secret, `200` with one entry per enabled, published workflow (`triggered`, `skipped` when the trigger's condition is false, or `failed` with an `error`). With inline execution the response is sent after all steps have finished.
 - Expressions see the JSON body as `trigger.body` (`trigger.doc` holds the same value) and the query string as `trigger.query`. Request headers are not available.
-- Only a SHA-256 hash of the secret is stored. It is never shown again; enter a new one to rotate it. Use a long random value (`openssl rand -hex 32`). In `seedWorkflows`, the secret is `parameters.webhookSecret` and the path `parameters.webhookPath`.
+- Only a SHA-256 hash of the secret is stored. It is never shown again; enter a new one to rotate it. The admin panel masks the secret while you type it. Use a long random value (`openssl rand -hex 32`). In `seedWorkflows`, the secret is `parameters.webhookSecret` and the path `parameters.webhookPath`.
 
 ### Workflows that start workflows
 
@@ -383,7 +393,11 @@ handler: async ({ req }) => {
 
 Workflow steps without `dependencies` run in parallel, whatever their position in the list. `dependencies` lists the slugs of the workflow steps a step waits for; it starts when all of them are done. Slugs must be unique within a workflow and are compared exactly, and a dependency on an unknown slug or a cycle fails the run.
 
-When a step fails, the workflow's `errorHandling` decides: `stop` (default) fails the run; `continue` runs the steps that do not depend on the failed one, records its dependents as `skipped`, and ends the run as `completed`; `retry` first retries every failing step (by default 3 times, 1 s apart) and then fails the run. A step document can carry its own retry settings (`retryOnFailure`, `maxRetries`, `retryDelay`), and a workflow's `timeout` (default 300000 ms) limits the whole run. All rules: [retries-and-timeout.md](https://github.com/xtr-dev/payload-automation/blob/main/docs/retries-and-timeout.md).
+When a step fails, the workflow's `errorHandling` decides: `stop` (default) fails the run; `continue` runs the steps that do not depend on the failed one, records its dependents as `skipped`, and ends the run as `completed`; `retry` first retries every failing step (by default 3 times, 1 s apart) and then fails the run.
+
+Under `continue`, a dependent step with a `condition` of its own is not skipped: its condition decides whether it runs. That is what lets a step with the condition `steps.<slug>.state = "failed"` handle the failure of the step it depends on. It also means that a dependent step whose condition is about something else, such as `trigger.doc.total > 100`, runs after its dependency failed, without that step's output. Add `and steps.<slug>.state = "succeeded"` to such a condition.
+
+A step document can carry its own retry settings (`retryOnFailure`, `maxRetries`, `retryDelay`), and a workflow's `timeout` (default 300000 ms) limits the whole run. All rules: [retries-and-timeout.md](https://github.com/xtr-dev/payload-automation/blob/main/docs/retries-and-timeout.md).
 
 ## Runs and statuses
 
@@ -399,7 +413,7 @@ Every execution is a document in `workflow-runs` (admin panel: **Automation > Wo
 | `succeeded` | | The task returned an output |
 | `failed` | A step failed under `stop` or `retry`, the run timed out, or it could not start (for example its run-as user no longer exists). `error` has the reason | The last attempt failed; `error` has the message |
 | `cancelled` | Your code called [`cancelWorkflowRun`](https://github.com/xtr-dev/payload-automation/blob/main/docs/runs.md#cancelling-a-run) before the run had finished | |
-| `skipped` | | Its condition was false, a step it depends on failed, or the run was cancelled before the step started |
+| `skipped` | | Its condition was false, a step it depends on failed under `errorHandling: 'continue'` and the step has no condition of its own, or the run was cancelled before the step started |
 
 The stored field is called `status` in both places. Expressions read a step's status as `steps.<slug>.state`, and a task handler returns it as `state`: the same values under another name.
 
