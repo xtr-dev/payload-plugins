@@ -83,6 +83,12 @@ The full manual is at <https://plugins.xtr.dev/notifications/>. The pages are al
 - [Customizing collections](https://github.com/xtr-dev/payload-notifications/blob/main/docs/customizing-collections.md): `collectionOverrides` and recipient-editable fields.
 - [Reference](https://github.com/xtr-dev/payload-notifications/blob/main/docs/reference.md): plugin options, collections, deleting data, exports, and limits.
 
+## Works with
+
+- [`@xtr-dev/payload-automation`](https://plugins.xtr.dev/automation/): a workflow creates or reads notifications with its create-document and read-document steps. In [Kiln](https://kiln.xtr.dev/showcase#automation) a workflow sends a member a notification when their booking is paid ([`src/seed/automation.ts`](https://github.com/xtr-dev/payload-showcase/blob/main/src/seed/automation.ts)).
+
+All xtr-dev plugins are listed on [plugins.xtr.dev](https://plugins.xtr.dev/).
+
 ## Requirements
 
 | | |
