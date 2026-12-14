@@ -1,9 +1,16 @@
 {
   "tag": "v0.6.0",
-  "ref": "v0.6.0",
+  "ref": "353277eec867e4ca98ec4ff697d68c35b23d243f",
   "version": "0.6.0",
   "published": "2026-12-14T10:28:23Z",
   "docs": [
+    "docs/access.md",
+    "docs/channels.md",
+    "docs/customizing-collections.md",
+    "docs/getting-started.md",
+    "docs/inbox.md",
+    "docs/reference.md",
+    "docs/sending-notifications.md",
     "WEBPUSH.md",
     "UPGRADING.md"
   ]

@@ -1,13 +1,22 @@
 {
   "tag": "v0.8.0",
-  "ref": "v0.8.0",
+  "ref": "adc04f440c763fd0ffc35e25db678cb0dc4b9a0f",
   "version": "0.8.0",
   "published": "2026-12-14T10:19:39Z",
   "docs": [
+    "docs/access-control.md",
+    "docs/admin-dashboard.md",
     "docs/client-hooks.md",
     "docs/custom-cache.md",
     "docs/evaluating-flags-yourself.md",
+    "docs/evaluation.md",
+    "docs/limits.md",
     "docs/mcp.md",
+    "docs/public-endpoint.md",
+    "docs/reference.md",
+    "docs/rollouts-and-variants.md",
+    "docs/server-helpers.md",
+    "docs/troubleshooting.md",
     "UPGRADING.md"
   ]
 }

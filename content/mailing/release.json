@@ -1,13 +1,19 @@
 {
   "tag": "v0.15.0",
-  "ref": "v0.15.0",
+  "ref": "59ff3bca94f211d74122587893fb388c2a513b62",
   "version": "0.15.0",
   "published": "2026-12-14T10:10:56Z",
   "docs": [
+    "docs/access.md",
     "docs/collections.md",
+    "docs/getting-started.md",
+    "docs/limits.md",
+    "docs/queue.md",
     "docs/recipes.md",
     "docs/reference.md",
     "docs/schedule-email-task.md",
-    "docs/templates.md"
+    "docs/sending.md",
+    "docs/templates.md",
+    "docs/troubleshooting.md"
   ]
 }

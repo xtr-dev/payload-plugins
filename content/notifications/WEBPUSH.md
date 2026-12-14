@@ -2,6 +2,13 @@
 
 Optional web push delivery for `@xtr-dev/payload-notifications`: browsers subscribe through the plugin's endpoints, and new notifications can be pushed to their recipients automatically.
 
+Web push shows a system notification in the user's browser, even when your site is not open. It is off until you set `webPush.enabled: true` and supply VAPID keys, the key pair that identifies your server to the browsers' push services. What to know before you start:
+
+- With `webPush` left out or `enabled: false`, there are no push endpoints, nothing is sent, and `push-subscriptions` is admin-only.
+- `autoPush: true` pushes each newly created personal notification to the browsers of its `recipient`. Broadcasts are not pushed unless you supply your own subscription lookup (`webPush.findSubscriptions`).
+- A failed push never fails the create. The notification is stored and the failure is logged through `payload.logger`.
+- The `web-push` package is a dependency of this one, so there is nothing else to install.
+
 ## 1. VAPID keys
 
 ```bash
@@ -64,7 +71,7 @@ The service worker handles the `view` and `dismiss` actions; `data.url` is opene
 
 With `autoPush`, each newly created notification is pushed:
 
-- **Default:** to the active subscriptions of its `recipient`. When the notification has a `channel`, a subscription that lists channels is skipped unless it lists that one; a subscription without channels receives every channel. A notification without a recipient, such as a broadcast, is **not** pushed unless you set `findSubscriptions`. A recipient who opted out of the notification's channel ([channel subscriptions](./README.md#channel-subscriptions)) gets no push, whatever their devices' `channels` say.
+- **Default:** to the active subscriptions of its `recipient`. When the notification has a `channel`, a subscription that lists channels is skipped unless it lists that one; a subscription without channels receives every channel. A notification without a recipient, such as a broadcast, is **not** pushed unless you set `findSubscriptions`. A recipient who opted out of the notification's channel ([channel subscriptions](https://github.com/xtr-dev/payload-notifications/blob/main/docs/channels.md#channel-subscriptions)) gets no push, whatever their devices' `channels` say.
 - **With `findSubscriptions`:** to the subscription documents it returns. Channel opt-outs are not applied for you here; check `isSubscribedToChannel` from the main entry if they should be.
 
 Failures are logged through `payload.logger` and never fail the create. The log lines carry ids and status codes, not the title or body. Subscriptions that answer 404 or 410 are marked `isActive: false`.
@@ -116,7 +123,7 @@ new ClientPushManager(vapidPublicKey, {
 
 Users must be signed in to subscribe. A subscription belongs to the user that created it, and there is one per browser.
 
-The channel ids passed to `usePushNotifications` or `subscribe` are stored in the `channels` of that browser's subscription. A subscription with channels receives only those, and one without receives every channel. This is separate from the user's channel opt-out in the [main README](./README.md#channel-subscriptions), which applies to all of the user's browsers and is checked first.
+The channel ids passed to `usePushNotifications` or `subscribe` are stored in the `channels` of that browser's subscription. A subscription with channels receives only those, and one without receives every channel. This is separate from the user's channel opt-out ([channel subscriptions](https://github.com/xtr-dev/payload-notifications/blob/main/docs/channels.md#channel-subscriptions)), which applies to all of the user's browsers and is checked first.
 
 ```tsx
 'use client'
