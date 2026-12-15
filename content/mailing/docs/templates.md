@@ -1,12 +1,8 @@
 # Templates
 
-A template has a **Name**, a unique **Slug** that your code refers to, a
-**Subject**, rich-text **Content** that becomes an HTML body and a plain-text
-body, and an optional list of declared **Variables**.
-
-<p align="center"><img src="https://raw.githubusercontent.com/xtr-dev/payload-mailing/main/.github/assets/screenshots/template-editor.png" width="820" alt="A template in the admin panel: Name, Slug, a Subject containing {{siteName}} and {{firstName}}, and rich-text Content with a heading, a list and variables."></p>
-
-This page covers how `@xtr-dev/payload-mailing` renders a template.
+Detail on how `@xtr-dev/payload-mailing` renders a template. The
+[README](https://github.com/xtr-dev/payload-mailing#templates) has the short
+version.
 
 - [What the editor content becomes](#what-the-editor-content-becomes)
 - [Variables](#variables)
@@ -61,7 +57,6 @@ a nested path. Templates without declared variables accept anything.
 | --- | --- |
 | HTML body | HTML-escaped. Write `{{ value \| raw }}` (LiquidJS) or `{{{ value }}}` (Mustache) to insert it as markup. The `'simple'` engine has no way to do that. |
 | Plain-text body, subject | Inserted as is. |
-| Link URL, such as `{{link}}` | HTML-escaped. A value with the scheme `javascript:`, `data:` or `vbscript:` is refused. Other schemes are not checked. See [Links](#links). |
 | HTML layout | HTML-escaped, with no raw opt-out. Only `{{ content }}`, the rendered body, is inserted as markup. |
 
 Use `| raw` or `{{{ }}}` only on values your own code produced. Text that an editor types
@@ -98,9 +93,9 @@ await sendEmail(payload, {
 
 A send-time variable is a template variable whose value is not stored. Name
 it in `sendEmail`'s `template.sendTimeVariables`, and set the plugin option
-`resolveSendTimeVariables` to a function that returns its value. The section
-[Secrets in an email](https://github.com/xtr-dev/payload-mailing/blob/main/docs/sending.md#secrets-in-an-email)
-has a complete example.
+`resolveSendTimeVariables` to a function that returns its value. The
+[README](https://github.com/xtr-dev/payload-mailing#secrets-in-an-email) has
+a complete example.
 
 `sendEmail` renders the template with a placeholder as the variable's value,
 for example `~~send-time.orderToken.5f0c2c1e9a7b4d3e8f6a1b2c3d4e5f60~~`. The
@@ -118,9 +113,7 @@ the message it hands to the email adapter:
 In the template, output the variable as it is: `{{ orderToken }}`, alone or
 inside a link URL. While the template is rendered the variable holds the
 placeholder, so a filter (`{{ orderToken | upcase }}`), a comparison or a
-loop works on the placeholder and not on the value.
-
-A placeholder that a
+loop works on the placeholder and not on the value. A placeholder that a
 filter changed is not recognised when the email is sent and reaches the
 recipient as it is. `sendEmail` logs a warning when a variable it was told
 is send-time does not appear in the rendered email.
@@ -140,9 +133,7 @@ What a placeholder is and is not:
   one who can also create or edit emails can put it in an email addressed to
   themselves. The plugin would call `resolveSendTimeVariables` for that
   email. Have the function check that the email's recipients may receive the
-  value, as the example in
-  [Secrets in an email](https://github.com/xtr-dev/payload-mailing/blob/main/docs/sending.md#secrets-in-an-email)
-  does.
+  value, as the README example does.
 - If Payload's `secret` changes, the placeholders in emails that are still
   `pending` are no longer recognised and those emails are sent with the
   placeholder in them.
@@ -166,36 +157,27 @@ field rejects URLs with spaces.
 
 A URL typed in the editor is only kept when it starts with `http:`, `https:`
 or `mailto:`, or is relative. Anything else becomes `#`. That check runs on
-the URL as typed.
-
-The value of a variable is checked after rendering, and
+the URL as typed. The value of a variable is checked after rendering, and
 only for schemes that can run script: with `resetUrl: 'javascript:alert(1)'`,
 a `data:` URL or a `vbscript:` URL, the email contains `<a href="#">` and the
 error is logged. With `strictTemplates: true`, `sendEmail` throws a
-`TemplateRenderError` instead.
-
-Capitals, leading whitespace and control
+`TemplateRenderError` instead. Capitals, leading whitespace and control
 characters, and tabs or line breaks inside the scheme make no difference.
 Any other value, such as `https:`, `mailto:`, `tel:` or a relative URL, is
 used as it is. The plain-text body shows the URL as text and is not changed.
 
 So a variable can still point a link at a site you did not expect. Pass only
 URLs you built yourself. If a URL comes from user input, check its scheme
-first and pass it unchanged.
-
-Here `input` is such a URL and `share` a template with that link:
+first and pass it unchanged:
 
 ```typescript
-const url = new URL(input) // throws on a malformed or relative URL
+const url = new URL(input) // throws on a malformed URL
 if (url.protocol !== 'https:') throw new Error('Unexpected link scheme')
-await sendEmail(payload, {
-  template: { slug: 'share', variables: { link: url.href } },
-  data: { to: 'ada@example.com' },
-})
+await sendEmail(payload, { template: { slug: 'share', variables: { link: url.href } }, data: { to } })
 ```
 
 Do not run a variable through the exported `safeUrl`. `safeUrl` returns
-HTML-escaped text, or `#` when the scheme is not `http:`, `https:` or `mailto:`, and the template engine escapes the value again, so
+HTML-escaped text, and the template engine escapes the value again, so
 `?a=1&b=2` arrives as `?a=1&amp;amp;b=2` in the HTML body and as
 `?a=1&amp;b=2` in the text body. `safeUrl` and `escapeHtml` are for HTML you
 build yourself: a `| raw` variable or the `html` of a send without a template.
@@ -233,9 +215,7 @@ Set `templateEngine` to pick the syntax:
 For any other engine, pass `templateRenderer: (template, variables) => string`
 (it may return a promise). The plugin calls it separately for the subject, the
 HTML body, the text body and each layout, and does not tell it which of those
-it is rendering.
-
-The plugin does no escaping for a custom renderer. Because
+it is rendering. The plugin does no escaping for a custom renderer. Because
 the renderer cannot tell the HTML body from the subject, escape on the sending
 side: pass values that may contain markup characters as
 `perPart({ html: escapeHtml(value), text: value })`.
@@ -249,15 +229,11 @@ LiquidJS filter is an error too. Saving a template does not validate it, so
 check the preview after editing.
 
 The default is `strictTemplates: false`, the behaviour of releases before the
-option existed. A template with a syntax error is then still sent.
-
-The error
+option existed. A template with a syntax error is then still sent. The error
 is logged, and the affected part is rendered with the `simple` engine instead:
 `{{name}}` is replaced, while `{{ name }}` with spaces and every `{% %}` tag
 appear in the email as typed. In the HTML body the replaced values and the
-rest of the text are HTML-escaped.
-
-The same fallback is used when the
+rest of the text are HTML-escaped. The same fallback is used when the
 `liquidjs` or `mustache` package is not installed. A custom `templateRenderer`
 that throws leaves the part as typed.
 
@@ -281,25 +257,18 @@ mailingPlugin({
 Once layouts exist, each template gets a **Layout** field with **Use default**,
 **None** and the layout names. A layout sees the same variables as the
 template. Without a `text` variant, the plain-text body is not wrapped.
-
 Layouts apply to emails sent from a template. They do not apply to the
 subject or to emails sent with your own `html`.
 
 ## Preview
 
-<p align="center"><img src="https://raw.githubusercontent.com/xtr-dev/payload-mailing/main/.github/assets/screenshots/template-preview.png" width="820" alt="The preview below the template form: the subject and HTML body rendered with the sample variables, inside a layout with a coloured header."></p>
-
 The template form shows a live preview of the HTML and text output, rendered
 on the server with the **Sample Variables** you enter. Sample variables are
-only used for the preview.
-
-The preview follows the form as you type for a
+only used for the preview. The preview follows the form as you type for a
 user with `update` or `create` access on the templates collection. A user
 with `read` access only sees the saved template, rendered with its saved
-sample variables.
-
-The preview needs the import map entry from step 3 of the
-[quick start](https://github.com/xtr-dev/payload-mailing/blob/main/docs/getting-started.md). Set `adminPreview: { templates: false }` to remove it.
+sample variables. The preview needs the import map entry from quick start
+step 3. Set `adminPreview: { templates: false }` to remove it.
 
 `renderTemplate(payload, slug, variables)` renders the same way in code and
 resolves with `{ html, text, subject }`. It applies the layout, `perPart`

@@ -1,0 +1,13 @@
+{
+  "tag": "v0.1.0",
+  "ref": "3daf2f40a9d30711462883efc5bef1446bf840d0",
+  "version": "0.1.0",
+  "published": "2026-12-15T04:37:01Z",
+  "docs": [
+    "docs/DESIGN.md",
+    "docs/guards.md",
+    "docs/recipes.md",
+    "docs/reference.md",
+    "docs/scopes.md"
+  ]
+}
