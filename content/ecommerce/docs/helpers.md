@@ -1,12 +1,48 @@
 # Helpers, hooks and exports
 
-Reference for `getEcommerce(payload)`, the order hooks and the other exports of `@xtr-dev/payload-ecommerce`. Setup and tasks are in the [README](https://github.com/xtr-dev/payload-ecommerce#readme).
+Reference for `getEcommerce(payload)`, the order hooks and the other exports of `@xtr-dev/payload-ecommerce`. Setup is in [Getting started](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/getting-started.md).
 
 `getEcommerce(payload, options?)` returns four namespaces: `cart`, `orders`, `coupons` and `products`. It is a plain function for server code (server actions, route handlers, hooks, scripts). A call is cheap: it reads the configured slugs and builds the functions, so call it wherever you need it.
 
 Ids are strings on MongoDB and numbers on Postgres and SQLite. Every helper accepts both and converts an id to the type its collection uses, so `'5'` from a URL works on SQL databases. In the tables, `Id` means `string | number`, and `{ req }?` is an optional last argument with a request whose transaction the call joins.
 
 Errors are plain `Error` objects with the quoted message unless the table names another class. `NotFound` is Payload's error (HTTP status 404).
+
+## Overview of the helpers
+
+The second argument of `getEcommerce` is `{ overrideAccess?, user?, req? }`:
+
+- By default (`overrideAccess: true`) the helpers bypass the collections' access rules. A guest checkout needs that, because no access rule can identify a guest.
+- With `{ overrideAccess: false, user }` the helpers read carts, orders and products and change carts and order statuses as that user, under the [access rules](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/access-control.md). `{ overrideAccess: false, req }` uses the user of that request.
+- A `req` also makes every call join that request's database transaction.
+
+| Helper | What it does |
+| --- | --- |
+| `cart.addToCart({ productId, quantity, variant?, userId?, sessionId? })` | Adds a line to the customer's cart, or adds to the quantity of the line when the cart has it. Creates the cart when there is none. Returns the cart |
+| `cart.getCart(userId?, sessionId?)` | The customer's cart, or `null`. The arguments are positional: `getCart(userId)` or `getCart(undefined, sessionId)` |
+| `cart.updateCartItem({ cartId, productId, quantity, variant?, owner? })` | Sets the quantity of a line. 0 removes the line. Returns the cart |
+| `cart.removeFromCart({ cartId, productId, variant?, owner? })` | Removes a line. Returns the cart |
+| `cart.clearCart(cartId, owner?)` | Removes every line. Returns the cart |
+| `orders.createOrderFromCart({ cartId, orderData, owner? })` | Creates an order from the cart's lines, takes the stock, counts the coupon use and empties the cart |
+| `orders.getOrder(orderId)` | The order. Throws Payload's `NotFound` when there is none |
+| `orders.getOrderByToken({ orderNumber, token })` | The order when `token` is its access token, otherwise `null`. Takes `orderId` in place of `orderNumber` |
+| `orders.getUserOrders(userId)` | A page (`docs`) with the customer's 10 newest orders. It takes no paging arguments (see [Limits](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/limits.md)) |
+| `orders.updateOrderStatus({ orderId, status, trackingNumber?, trackingUrl? })` | Sets the `status`, the same as a `payload.update`, and returns the order as the other order helpers do |
+| `coupons.validateCoupon({ code, cartTotal, userId?, productIds?, categoryIds? })` | Checks a coupon code for a cart without using it. Returns whether it is valid, the discount and the reason for a refusal. See [Coupons](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/coupons.md) |
+| `products.getProducts({ category?, search?, minPrice?, maxPrice?, limit?, page? })` | A page of `active` products. See [Showing products](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/products.md) |
+
+Pass `userId` or `sessionId`, not both: with neither the cart helpers throw, and with both they look the cart up by `userId`. `owner` is `{ userId }` or `{ sessionId }`. With it, a helper throws for a cart that belongs to someone else, as it does for a cart that does not exist.
+
+The cart helpers and `validateCoupon` return results made for the customer, built from fields picked by name:
+
+- A cart is `{ id, items, subtotal }`. Each line is `{ id, product, variant?, quantity, unitPrice, total, availability, maxQuantity }`, with the product as `{ id, title, slug, price, image, categories, available, maxQuantity }` and the variant as `{ name, price, available, maxQuantity }`. `availability` is `available`, `insufficient_stock`, `out_of_stock`, `unavailable` or `variant_required`.
+- `maxQuantity` is the most the customer can order now, never more than the [`maxQuantityCap` option](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/stock.md) (10 by default).
+- Stock numbers above that cap, the cart's `sessionId` and `user`, and fields you added to the carts or products collection are not in the cart.
+- A product that is no longer `active` is reduced to `{ id, title, available: false, maxQuantity: 0 }`, where `title` is the one the cart line stored while the product was for sale.
+- `validateCoupon` returns `{ valid, code, type, value?, discount, freeShipping }`, or `{ valid: false, code, reason, error, discount, freeShipping, minPurchase? }`.
+- To get the stored documents from a cart helper or from `validateCoupon`, pass `{ fullDocument: true }` as the last argument: `getCart(userId, undefined, { fullDocument: true })`. Only the boolean `true` counts. The exact shapes are under [What the cart helpers return](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#what-the-cart-helpers-return).
+
+Every order helper returns the order with customer-facing fields only: `user` and `coupon` are ids, `couponCode` is the code of that coupon, and each line's `product` is `{ id, title, slug, sku, images }`. The order includes its `accessToken`. The other helpers (`cart.deleteExpiredCarts`, `orders.calculateTotal`, `coupons.findCouponByCode`, `products.getProduct`, and the helpers that check, take and give back stock or coupon uses outside an order), and all arguments, return values and errors, are in the [helpers reference](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md).
 
 ## Helpers that run as a user
 
@@ -39,7 +75,7 @@ In that mode cart, order and product reads, cart changes and `updateOrderStatus`
 
 "The cart" in the table is a `CartView`, described next, or the cart document when the last argument is `{ fullDocument: true }`.
 
-A quantity may arrive as text, as it does from a form: `'2'` is read as 2, and text that is not a number is rejected like a fraction. With the `allowFractionalQuantities` option the rule is a number above 0 with at most six decimals. See [Quantities](https://github.com/xtr-dev/payload-ecommerce#quantities).
+A quantity may arrive as text, as it does from a form: `'2'` is read as 2, and text that is not a number is rejected like a fraction. With the `allowFractionalQuantities` option the rule is a number above 0 with at most six decimals. See [Quantities](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/quantities.md).
 
 ### What the cart helpers return
 
@@ -95,9 +131,25 @@ interface CartViewVariant {
 
 Stock is read when the result is built and is not reserved, so a line that is `available` can still be rejected when the order is created.
 
-An `unavailable` line has `unitPrice` 0 and `total` 0, and adds nothing to `subtotal`. When the product itself is not for sale, `product` is `{ id, title, available: false, maxQuantity: 0 }` and the variant `{ name, available: false, maxQuantity: 0 }`: a visitor can no longer read that product, so the cart shows nothing that is read from it. The `title` is the cart line's own: the carts collection stores the product's title on each line (`items[].title`) whenever the cart is saved while the product is `active`, and keeps it afterwards, so you can tell the customer which item to remove. A product that was renamed after it was archived still shows the name the customer saw. `title` is absent when the line stored none, which is the case for a line last saved before the field existed. A write of the cart cannot set it: the collection replaces whatever is sent. Keep the `product.id` and the variant's `name` to remove the line with `removeFromCart`.
+An `unavailable` line has `unitPrice` 0 and `total` 0, and adds nothing to `subtotal`. When the product itself is not for sale, `product` is `{ id, title, available: false, maxQuantity: 0 }` and the variant `{ name, available: false, maxQuantity: 0 }`: a visitor can no longer read that product, so the cart shows nothing that is read from it.
 
-A `variant_required` line was stored before the plugin refused such lines (until 0.6.1), or while the plugin was `disabled`. It also has `unitPrice` 0, `total` 0 and `maxQuantity` 0, and adds nothing to `subtotal`. Its `product` is shown in full, and `variantChoices` lists the product's variants in the shape of a line's `variant`: `{ name, price, available, maxQuantity }`. The cart keeps the line until it is removed: ask the customer for a variant, add that with `addToCart`, and remove the line with `removeFromCart({ cartId, productId })`. `updateCartItem` refuses to give it another quantity, and `createOrderFromCart` refuses the cart while it holds one. `product.available` and `product.maxQuantity` are about the product's own stock only, also on a product that needs a variant.
+The `title` is the cart line's own: the carts collection stores the product's title on each line (`items[].title`) whenever the cart is saved while the product is `active`, and keeps it afterwards, so you can tell the customer which item to remove. A product that was renamed after it was archived still shows the name the customer saw. `title` is absent when the line stored none, which is the case for a line last saved before the field existed.
+
+A write of the cart cannot set it: the collection replaces whatever is sent. Keep the `product.id` and the variant's `name` to remove the line with `removeFromCart`.
+
+A `variant_required` line was stored before the plugin refused such lines (until 0.6.1), or while the plugin was `disabled`. It also has `unitPrice` 0, `total` 0 and `maxQuantity` 0, and adds nothing to `subtotal`.
+
+Its `product` is shown in full, and `variantChoices` lists the product's variants in the shape of a line's `variant`: `{ name, price, available, maxQuantity }`.
+
+The cart keeps the line until you remove it. To replace it:
+
+1. Ask the customer for a variant.
+2. Add that variant with `addToCart`.
+3. Remove the old line with `removeFromCart({ cartId, productId })`.
+
+`updateCartItem` refuses to give it another quantity, and `createOrderFromCart` refuses the cart while it holds one.
+
+`product.available` and `product.maxQuantity` are about the product's own stock only, also on a product that needs a variant.
 
 #### How many can be ordered
 
@@ -105,7 +157,7 @@ A `variant_required` line was stored before the plugin refused such lines (until
 
 | The line | `maxQuantity` |
 | --- | --- |
-| Draws from a stock number (see [Stock](https://github.com/xtr-dev/payload-ecommerce#stock)) | That stock, less the quantities of the other lines of this cart that draw from the same number, and at most the cap |
+| Draws from a stock number (see [Stock](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/stock.md)) | That stock, less the quantities of the other lines of this cart that draw from the same number, and at most the cap |
 | Draws from no stock number | The cap |
 | Is `out_of_stock` or `unavailable`, or the other lines take all there is | `0` |
 
@@ -117,7 +169,9 @@ A `variant_required` line was stored before the plugin refused such lines (until
 - It is a quantity the shop sells in: a whole number, or with `allowFractionalQuantities` a number with at most six decimals. A stock that is not such a quantity is rounded down.
 - `product.maxQuantity` and `variant.maxQuantity` are the same number without the rest of the cart: what an empty cart could order of the product without a variant, and of the line's variant.
 
-A product with more stock than the cap and a product whose stock is not tracked report the same number, so the cart tells a customer the stock only when it is below the cap. Like `availability`, `maxQuantity` answers a question about the quantities in the customer's own cart, so a customer who fills a cart to find the point where a line turns `insufficient_stock` can still work out a higher stock. Neither field is meant to keep a stock number secret from someone who tries.
+A product with more stock than the cap and a product whose stock is not tracked report the same number, so the cart tells a customer the stock only when it is below the cap.
+
+Like `availability`, `maxQuantity` answers a question about the quantities in the customer's own cart, so a customer who fills a cart to find the point where a line turns `insufficient_stock` can still work out a higher stock. Neither field is meant to keep a stock number secret from someone who tries.
 
 With `maxQuantityCap: false` the cart has no `maxQuantity` on its lines, products or variants.
 
@@ -144,7 +198,9 @@ Only the boolean `true` switches it on. The text `'true'` from a query string or
 
 A cart expires 30 days after it was last changed. Every change moves `expiresAt` to 30 days from now, unless the change sets `expiresAt` itself.
 
-`owner` is `{ userId?: Id, sessionId?: string }` (exported as `CartOwner`). When it is passed, the cart must belong to that `userId`, or to that `sessionId` when no `userId` is given, and a cart of anyone else is answered like a missing one. An `owner` with neither value matches no cart. Without `owner` the helpers act on whatever cart id they get. `createOrderFromCart` takes the same `owner` next to `cartId` and throws `Cart is empty or not found` on a mismatch.
+`owner` is `{ userId?: Id, sessionId?: string }` (exported as `CartOwner`). When it is passed, the cart must belong to that `userId`, or to that `sessionId` when no `userId` is given, and a cart of anyone else is answered like a missing one.
+
+An `owner` with neither value matches no cart. Without `owner` the helpers act on whatever cart id they get. `createOrderFromCart` takes the same `owner` next to `cartId` and throws `Cart is empty or not found` on a mismatch.
 
 The helpers treat an expired cart as absent: `getCart` returns `null`, `addToCart` starts a new cart, `updateCartItem`, `removeFromCart` and `clearCart` throw `Cart not found`, and `createOrderFromCart` throws `Cart has expired`.
 
@@ -196,7 +252,7 @@ With a `schedule`, Payload queues the task at those times, provided something ha
 | `paymentMethod`, `notes` | `string` | none | |
 | `couponCode` | `string` | none | Looked up ignoring case. An unknown code rejects the order with `not_found` |
 | `coupon` | `Id` | none | The coupon's id, as an alternative to `couponCode`. When both are passed, `coupon` is used and the code is not looked up |
-| `shipping` | `number` | 0 | Stored as given. Must never come from the client, see [Security](https://github.com/xtr-dev/payload-ecommerce#security) |
+| `shipping` | `number` | 0 | Stored as given. Must never come from the client, see [Security](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/security.md) |
 | `tax` | `number` | 0 | Stored as given. Must never come from the client. Replaced by the `calculateTax` hook when one is configured |
 | `discount` | `number` | 0 | Must never come from the client. Lowered to the subtotal when it is larger. Ignored when the order has a coupon |
 | `subtotal` | `number` | sum of the line totals | Leave it out. A value that differs from the sum of the line totals, after rounding both with `roundMoney`, rejects the order with `subtotal_mismatch`. The computed subtotal is what is stored |
@@ -237,17 +293,25 @@ const page2 = await payload.find({
 - **A call that makes no order gives the cart back.** A rejection for stock, a coupon, a line or the subtotal, a validation error and a throwing `beforeCreateOrder`, `calculateTax` or `afterCreateOrder` hook all release the claim, and the same call can be repeated at once.
 - **The cart can be ordered again as soon as it has new lines.** Saving lines to a cart that was ordered clears the field.
 - **While a checkout is in progress the cart's lines cannot be changed.** `addToCart`, `updateCartItem`, `removeFromCart` and a save through the Local API, REST or GraphQL are rejected with `checkout_in_progress`, so the order holds exactly the lines the cart had when it was claimed. A change saved before the claim is part of the order: the lines are read after the claim. Emptying the cart is the one change that is accepted. It has no effect on the order.
-- **A claim holds for 15 minutes** (the exported `CHECKOUT_CLAIM_MINUTES`). A process that dies between the claim and the order leaves the claim behind, and on a database without transactions nothing undoes it. For those 15 minutes the cart is rejected with `checkout_in_progress` and its lines cannot be changed. After that the next `createOrderFromCart` takes the claim over, and a change to the lines clears it. A checkout that takes longer than 15 minutes, hooks included, can therefore be overtaken by a second one.
-- **When emptying the cart fails, the order is returned anyway.** By then the order exists and holds its stock, so an error would make your code report a failed checkout. The failure is logged with `payload.logger.error` in a message that starts with `[payload-ecommerce] Order <id> was created, but its cart <id> could not be emptied`. The cart keeps its lines and its claim, so repeated requests are rejected with `checkout_in_progress` for 15 minutes. Empty the cart with `clearCart`, which is accepted during that time. Without that, the cart can be ordered again once the claim has lapsed.
-- **With a `req` that holds a transaction**, as in `getEcommerce(payload, { req })`, the claim, the order and the emptied cart are all part of that transaction. Rolling it back leaves the cart full and unclaimed. Payload rolls the transaction of a request back when an operation on it fails, so in this case a failed cart update is thrown: the order is gone with the transaction. Two things differ for simultaneous calls that each bring a transaction. On Postgres the second call waits until the first transaction ends and is then rejected with `already_ordered`. On MongoDB the second call fails with a [write conflict](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md#mongodb-write-conflicts) and is rejected with `already_ordered` when it is run again.
+- **A claim holds for 15 minutes** (the exported `CHECKOUT_CLAIM_MINUTES`). A process that dies between the claim and the order leaves the claim behind, and on a database without transactions nothing undoes it.
+
+  For those 15 minutes the cart is rejected with `checkout_in_progress` and its lines cannot be changed. After that the next `createOrderFromCart` takes the claim over, and a change to the lines clears it. A checkout that takes longer than 15 minutes, hooks included, can therefore be overtaken by a second one.
+- **When emptying the cart fails, the order is returned anyway.** By then the order exists and holds its stock, so an error would make your code report a failed checkout. The failure is logged with `payload.logger.error` in a message that starts with `[payload-ecommerce] Order <id> was created, but its cart <id> could not be emptied`. The cart keeps its lines and its claim, so repeated requests are rejected with `checkout_in_progress` for 15 minutes.
+
+  Empty the cart with `clearCart`, which is accepted during that time. Without that, the cart can be ordered again once the claim has lapsed.
+- **With a `req` that holds a transaction**, as in `getEcommerce(payload, { req })`, the claim, the order and the emptied cart are all part of that transaction. Rolling it back leaves the cart full and unclaimed. Payload rolls the transaction of a request back when an operation on it fails, so in this case a failed cart update is thrown: the order is gone with the transaction.
+
+  Two things differ for simultaneous calls that each bring a transaction. On Postgres the second call waits until the first transaction ends and is then rejected with `already_ordered`. On MongoDB the second call fails with a [write conflict](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md#mongodb-write-conflicts) and is rejected with `already_ordered` when it is run again.
 
 The claim does not stop a cart save that had already read the cart when the claim was made, because Payload reads a document and writes it back in two steps. Such a save keeps the claim in place. Lines it writes after the order was priced are not in the order, and are either emptied with the rest or left in the cart, depending on which write lands last.
 
-On a database adapter other than Payload's Postgres, SQLite and MongoDB adapters, or when the field has a custom `dbName`, the claim falls back to a read followed by a write and two simultaneous calls can both create an order. The plugin logs a warning that starts with `[payload-ecommerce] No atomic cart claim` the first time. Do not turn on drafts for the carts collection: the claim is not written to a cart's versions, and the plugin logs a warning at startup when it finds them.
+On a database adapter other than Payload's Postgres, SQLite and MongoDB adapters, or when the field has a custom `dbName`, the claim falls back to a read followed by a write and two simultaneous calls can both create an order. The plugin logs a warning that starts with `[payload-ecommerce] No atomic cart claim` the first time.
+
+Do not turn on drafts for the carts collection: the claim is not written to a cart's versions, and the plugin logs a warning at startup when it finds them.
 
 ## Order access tokens
 
-Every order gets an `accessToken` when it is created: 32 random bytes written as 43 URL-safe characters. The README shows the [order link](https://github.com/xtr-dev/payload-ecommerce#guest-checkout-and-order-links) it is meant for.
+Every order gets an `accessToken` when it is created: 32 random bytes written as 43 URL-safe characters. [Guest checkout and order links](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/checkout.md#guest-checkout-and-order-links) shows the order link it is meant for.
 
 - `getOrderByToken` returns the order only when the token is that order's token, and `null` otherwise. A wrong token, an order that does not exist and input that is not a string all give the same `null`, so order numbers cannot be probed. The token is compared in constant time.
 - It reads with full access, also for helpers created with `overrideAccess: false`, because holding the token is the permission.
@@ -347,7 +411,9 @@ To find a product by slug, use `payload.find({ collection: 'products', where: { 
 
 `getProducts({ search })` looks for the text in the title, the SKU and the description, ignoring case, anywhere in the value. It works the same on SQLite, Postgres and MongoDB. The description is searched through `descriptionText`, the [plain-text copy](collections.md#the-plain-text-copy-of-the-description) the products collection keeps of it, so the text has to occur in the description as one run: `oak table` does not find "table of solid oak".
 
-The text is matched as written. `%` and `_`, which SQL patterns read as "any text" and "any character", find only products that contain those characters, so a search for `%` does not return every product. On SQLite a search text with `%` or `_` costs a second query: Payload's SQLite adapter cannot switch the wildcards off, so the plugin reads the searched fields of the products that the wildcard query finds, without paging, and compares them with the text itself.
+The text is matched as written. `%` and `_`, which SQL patterns read as "any text" and "any character", find only products that contain those characters, so a search for `%` does not return every product.
+
+On SQLite a search text with `%` or `_` costs a second query: Payload's SQLite adapter cannot switch the wildcards off, so the plugin reads the searched fields of the products that the wildcard query finds, without paging, and compares them with the text itself.
 
 ### Searching more product fields
 
@@ -372,7 +438,9 @@ The named fields are searched the way the title is: ignoring case, anywhere in t
 
 ### Filling `descriptionText` for existing products
 
-A product that was last saved before `descriptionText` existed (0.6.1 and earlier) has no copy, and `getProducts({ search })` finds it by its title and SKU only. Its next save writes the copy. To fill it for all products at once, run this once after the upgrade, from a script or a migration:
+A product that was last saved before `descriptionText` existed (0.6.1 and earlier) has no copy, and `getProducts({ search })` finds it by its title and SKU only. Its next save writes the copy.
+
+To fill it for all products at once, run this once after the upgrade, from a script or a migration:
 
 ```typescript
 import { backfillProductDescriptionText } from '@xtr-dev/payload-ecommerce'
@@ -439,7 +507,7 @@ The return type of a cart helper and of `validateCoupon` follows the option: the
 | `getRelationshipId(value)` | The id of a relationship value, whether it is a bare id or a populated document |
 | `isSameDocument(a, b)` | Whether two relationship values point at the same document |
 | `toDocumentId(payload, collectionSlug, id)` | Converts an id to the type the collection stores, for your own Local API calls |
-| `resolveUnitPrice(product, variant?)` | The unit price of a cart or order line. See [Prices, tax and totals](https://github.com/xtr-dev/payload-ecommerce#prices-tax-and-totals) |
+| `resolveUnitPrice(product, variant?)` | The unit price of a cart or order line. See [Prices, tax and totals](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/prices-and-tax.md) |
 | `calculateOrderTotal(parts, roundMoney?)` | The function behind `orders.calculateTotal`. Without the second argument it only removes floating point noise |
 | `DEFAULT_MAX_QUANTITY_CAP` | `10`, the `maxQuantityCap` a shop has when it does not set the option |
 | `getRoundMoney(payload)`, `roundToTwoDecimals` | The configured rounding function, and the default |
