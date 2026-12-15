@@ -34,7 +34,8 @@ The three providers do not support the same things:
 | Refund documents for refunds made at the provider | Not applicable | Yes | No, only the payment's status changes |
 
 It does not do subscriptions or recurring billing, Stripe Checkout sessions, refunds through
-Stripe, partial payments of an invoice, tax calculation, invoice PDFs or emails. It ships no React
+Stripe, partial payments of an invoice, or emails. It calculates tax from the rates you put on
+the lines, and does not decide which rate applies or check tax ids. It ships no React
 components and no frontend apart from the test provider's checkout page.
 
 ```typescript
@@ -77,11 +78,17 @@ that Mollie can reach, see [Go live with Mollie](#go-live-with-mollie).
 in the [issue tracker](https://github.com/xtr-dev/payload-billing/issues). The repository has a
 [demo app](https://github.com/xtr-dev/payload-billing/tree/main/dev).
 
+## Live demo
+
+[Kiln](https://kiln.xtr.dev/) is a demo site for a made-up ceramics studio, built on Payload with this plugin and five other xtr-dev plugins. Paying for a workshop seat on [/workshops](https://kiln.xtr.dev/workshops), a membership on [/membership](https://kiln.xtr.dev/membership) or a shop order on [/shop](https://kiln.xtr.dev/shop) goes through this plugin's test provider, so no money moves. A signed-in member sees their payments and invoices in My studio; [/login](https://kiln.xtr.dev/login) has a demo account picker. [/showcase#billing](https://kiln.xtr.dev/showcase#billing) shows how it is wired, and the plugin is configured in [`src/plugins/billing.ts`](https://github.com/xtr-dev/payload-showcase/blob/main/src/plugins/billing.ts).
+
 ## Contents
 
+- [Live demo](#live-demo)
+- [Works with](#works-with)
 - [Requirements](#requirements)
 - [Quick start](#quick-start)
-- [Set `access` before customers can sign in](#set-access-before-customers-can-sign-in)
+- [Set `access`: who may read and write](#set-access-who-may-read-and-write)
 - [Other security defaults](#other-security-defaults)
 - [Before you deploy](#before-you-deploy)
 - [How a payment moves](#how-a-payment-moves)
@@ -90,16 +97,25 @@ in the [issue tracker](https://github.com/xtr-dev/payload-billing/issues). The r
 - [React to a paid payment](#react-to-a-paid-payment)
 - [Create an invoice and charge it](#create-an-invoice-and-charge-it)
 - [Refund a payment](#refund-a-payment)
+- [Invoice PDFs](#invoice-pdfs)
 - [Limits and known caveats](#limits-and-known-caveats)
 - [Troubleshooting](#troubleshooting)
 - [More documentation](#more-documentation)
+
+## Works with
+
+- [`@xtr-dev/payload-ecommerce`](https://plugins.xtr.dev/ecommerce/): this plugin takes the payments for its orders. A hook on the payments collection moves the order to processing, cancelled or refunded as the payment changes; [Kiln](https://kiln.xtr.dev/shop)'s shop works this way. Its checkout, the order sync and its refund button write through the Local API, so they need no [`access`](#set-access-who-may-read-and-write) on the billing collections.
+- [`@xtr-dev/payload-mailing`](https://plugins.xtr.dev/mailing/): attach an invoice PDF to an email in its `beforeSend` hook, see [Attach the PDF to an email](https://github.com/xtr-dev/payload-billing/blob/main/docs/invoice-pdf.md#attach-the-pdf-to-an-email).
+- [`@xtr-dev/payload-tx`](https://plugins.xtr.dev/tx/) is installed with this plugin and handles its database transactions.
+
+All xtr-dev plugins are listed on [plugins.xtr.dev](https://plugins.xtr.dev/).
 
 ## Requirements
 
 | | |
 |---|---|
-| Payload | `^3.37.0`. The test suite runs on 3.96 |
-| Node.js | `^18.20.2` or `>=20.9.0` |
+| Payload | `^3.37.0`. The test suite runs on 3.96, and most of it on 3.37.0 with Postgres and MongoDB as well |
+| Node.js | `^22.23.5`, `^24.22.3` or `>=26.13.1` |
 | Database | SQLite, Postgres or MongoDB. Use one with transactions in production: Postgres, MongoDB as a replica set, or SQLite with `transactionOptions`. [Databases and transactions](https://github.com/xtr-dev/payload-billing/blob/main/docs/configuration.md#databases-and-transactions) explains what changes without them |
 | `stripe` | `>=18.5.0 <23`, only if you use Stripe |
 | `@mollie/api-client` | `^4.0.0`, only if you use Mollie |
@@ -126,9 +142,10 @@ pnpm add @xtr-dev/payload-billing
 **2. Add it to `payload.config.ts`** with the test provider. The `payload.config.ts` example at
 the top of this page is the whole change for this quick start.
 
-If customers can sign in to the same collection as your admin users, also
-[set `access`](#set-access-before-customers-can-sign-in) here. Without it, each of them can read
-and change every invoice, payment and refund.
+The quick start needs no `access`: your own routes create the documents. Before you go further,
+read [Set `access`](#set-access-who-may-read-and-write). Without it the billing collections are
+read-only in the admin panel, and if customers can sign in to the same collection as your admin
+users, each of them can read every invoice, payment and refund.
 
 **3. Update the types and the schema.**
 
@@ -176,7 +193,7 @@ export async function POST(request: Request) {
       // make a calculated field optional, hence the `!`.
       amount: invoice.amount!,
       currency: invoice.currency,
-      description: `Invoice ${invoice.number}`, // the number was generated: INV-<timestamp>-<3 digits>
+      description: `Invoice ${invoice.number}`, // the number was generated: INV-2026-0001
       invoice: invoice.id,
       // Where the customer goes after paying. The plugin replaces {returnToken} with a random
       // token that it stores on the payment as payment.returnToken.
@@ -230,8 +247,9 @@ scenario decides how the payment ends. Pick a method and **Instant Success**, an
 {"payment":"succeeded","invoice":"paid"}
 ```
 
-Both documents are also in the admin panel under **Billing**. With **Declined Payment** the return
-route answers `{"payment":"failed","invoice":"open"}`.
+Both documents are also in the admin panel under **Billing**, read-only until you
+[set `access`](#set-access-who-may-read-and-write). With **Declined Payment** the return route
+answers `{"payment":"failed","invoice":"open"}`.
 
 <p align="center"><img src="https://raw.githubusercontent.com/xtr-dev/payload-billing/main/.github/assets/screenshots/admin-invoice-paid.png" width="820" alt="An invoice in the Payload admin panel with status Paid and its Payment field linked to the payment that paid it."></p>
 
@@ -242,33 +260,49 @@ route answers `{"payment":"failed","invoice":"open"}`.
 - On SQLite, and on MongoDB without a replica set, Payload logs a warning from the plugin at
   startup about writes that are not atomic. It does not affect the quick start.
 
-Next: [set `access`](#set-access-before-customers-can-sign-in) if customers can sign in, check the
+Next: [set `access`](#set-access-who-may-read-and-write) for your staff and customers, check the
 [other security defaults](#other-security-defaults), then go live with
 [Mollie](#go-live-with-mollie) or [Stripe](#go-live-with-stripe).
 
-## Set `access` before customers can sign in
+## Set `access`: who may read and write
 
-> [!WARNING]
-> Until you set the plugin's `access` option, every user who can sign in to the admin panel's user
-> collection (normally `users`) can read all invoices, mark payments as succeeded and create
-> refunds.
+> [!IMPORTANT]
+> Until you set the plugin's `access` option, payments, invoices and refunds are read-only in the
+> admin panel, and REST and GraphQL refuse every create, update and delete with a 403. Every user
+> who can sign in to the admin panel's user collection (normally `users`) can read all of them.
 
-The plugin allows a request when its user signed in through the collection named in `admin.user`
-of your Payload config. It does not look at a role, and it allows `delete` too. If only your staff
-can sign in there, the default is what you want. If customers register in that collection, give
-all three billing collections an `access` that tells staff from customers:
+The defaults, for a caller of the API (REST, GraphQL, the admin panel, and the Local API with
+`overrideAccess: false`):
+
+| Operation | Default |
+|---|---|
+| `read` | Allowed when the request's user signed in through the collection named in `admin.user` of your Payload config. The plugin does not look at a role |
+| `create`, `update`, `delete` | Refused for everyone |
+
+Writes are refused because a billing document records money. A payment set to `succeeded` marks
+its invoice paid, and a refund that is created gets paid out. The plugin cannot know who your staff
+are, so you name them.
+
+Your own server code is not a caller of the API. The Local API skips access control, so the
+routes of the quick start, the plugin's webhooks, its jobs and its `refundPayment` function (see
+[Refund a payment](#refund-a-payment)) work whatever `access` says. If only your server creates
+payments and invoices, you need `access` for reads alone.
+
+To let staff work on billing documents in the admin panel, and to keep customers who register in
+the same users collection from reading other people's invoices, give all three collections an
+`access` that tells staff from customers:
 
 ```typescript
 import type { Access } from 'payload'
 import { billingPlugin } from '@xtr-dev/payload-billing'
 
 // `role` is a field of your own users collection
-const isStaff: Access = ({ req }) => req.user?.role === 'staff'
+const isStaff: Access = ({ req }) => req.user?.collection === 'users' && req.user.role === 'staff'
 
-// Staff read every document. Any other signed-in user reads the documents whose `customerPath`
+// Staff read every document. Any other user of the users collection reads the documents whose `customerPath`
 // field holds their own user id.
 const staffOrOwner = (customerPath: string): Access => ({ req }) => {
-  if (!req.user) return false
+  if (req.user?.collection !== 'users') return false
   if (req.user.role === 'staff') return true
   return { [customerPath]: { equals: req.user.id } }
 }
@@ -290,15 +324,37 @@ With this config, staff read and write all three collections. A customer reads t
 `customer` is their own user and the payments of those invoices, and gets a 403 on every write and
 on refunds. Anonymous requests get a 403 on everything.
 
-- **Name all four operations.** `access` replaces only the operations it names, and the others
-  keep the default. Setting `read` alone leaves `create`, `update` and `delete` open to customers.
+- **`access` replaces only the operations it names.** An operation you leave out keeps its
+  default: `read` stays open to every user of the admin collection, and a write stays refused.
 - **Protect the `role` field too.** Payload's default lets a signed-in user update user documents,
   so without field access on `role` a customer can make themselves staff.
-- **`status` is an ordinary writable field.** `update` access is the only thing between a user and
-  a payment marked `succeeded`, which marks its invoice paid.
+- **`status` is an ordinary writable field.** `create` and `update` access are the only things
+  between a user and a payment marked `succeeded`, which marks its invoice paid. Give them to staff
+  only. [Access control](https://github.com/xtr-dev/payload-billing/blob/main/docs/configuration.md#let-customers-create-payments)
+  shows what to add before you let customers create payments over REST.
+- **Leave out what nobody needs.** If staff never delete payments, do not set `delete`.
+- **More than one auth collection?** Ask for the collection, as `isStaff` and `staffOrOwner` do
+  above. A check on `req.user` or on a role alone also passes users of the other collection.
+- **Versions follow `read`.** If you turn on versions for a billing collection, they are read by
+  whoever may read the documents, see
+  [Versions](https://github.com/xtr-dev/payload-billing/blob/main/docs/configuration.md#versions).
 
-The Local API skips access control, so your own server code, the plugin's webhooks and its
-`refundPayment` function (see [Refund a payment](#refund-a-payment)) work whatever `access` says.
+If nobody but your staff can sign in to the admin collection, the plugin exports the check it
+uses for `read`, and you can allow the writes with it:
+
+```typescript
+import { billingPlugin, isAdminCollectionUser } from '@xtr-dev/payload-billing'
+
+const writes = { create: isAdminCollectionUser, update: isAdminCollectionUser, delete: isAdminCollectionUser }
+
+billingPlugin({
+  providers: [/* ... */],
+  collections: { payments: { access: writes }, invoices: { access: writes }, refunds: { access: writes } },
+})
+```
+
+This is what 0.16.0 did by default. It is only safe while customers cannot sign up in that
+collection: `isAdminCollectionUser` allows every user of it.
 
 [Access control](https://github.com/xtr-dev/payload-billing/blob/main/docs/configuration.md#access-control)
 has the config for customers in an auth collection of their own, and shows how to hide a payment's
@@ -390,7 +446,9 @@ missing, is not `https://` or points at localhost.
 
 ## Go live with Stripe
 
-1. `pnpm add stripe`, and in your frontend `@stripe/stripe-js`, the package that loads Stripe.js.
+1. `pnpm add stripe@22`, and in your frontend `@stripe/stripe-js`, the package that loads
+   Stripe.js. The plugin supports `stripe` 18.5 up to and including 22; without a version,
+   `pnpm add stripe` installs a newer major and pnpm warns about the peer dependency.
 2. In the Stripe dashboard, under Developers > Webhooks, add the endpoint
    `https://<your site>/api/payload-billing/stripe/webhook` with the events
    `payment_intent.succeeded`, `payment_intent.payment_failed`, `payment_intent.canceled` and
@@ -506,13 +564,20 @@ const invoice = await payload.create({
   collection: 'invoices',
   data: {
     // status, currency, customerInfo and billingAddress as in the quick start
-    items: [{ description: 'Website development', quantity: 40, unitAmount: 15000 }],
+    items: [{ description: 'Website development', quantity: 40, unitAmount: 15000, taxRate: 21 }],
     discountAmount: 50000, // at most the subtotal
-    taxAmount: 115500, // the plugin does not calculate tax
   },
 })
-// invoice.subtotal is 600000, invoice.amount is 600000 - 50000 + 115500 = 665500
+// invoice.subtotal is 600000
+// invoice.taxAmount is 115500: 21% of 600000 - 50000
+// invoice.amount is 600000 - 50000 + 115500 = 665500
 ```
+
+- **The plugin calculates tax from the rates on the lines.** A line takes a `taxRate` in percent,
+  or a `taxCategory` that you named once in the plugin's `tax` option. Prices can include tax
+  (`pricesIncludeTax`), and the invoice stores net and tax per rate in `taxBreakdown`. An invoice
+  without rates keeps the `taxAmount` you pass. See
+  [Tax](https://github.com/xtr-dev/payload-billing/blob/main/docs/invoices.md#tax).
 
 - **A payment marks its invoice paid only when it covers it.** Set `payment.invoice`. When that
   payment becomes `succeeded`, the invoice becomes `paid` and gets a `paidAt`, provided the
@@ -534,6 +599,10 @@ const invoice = await payload.create({
 - The plugin sets only `paid`. `draft` (the default) and `open` are labels for your own use.
   `void` and `uncollectible` are yours to set too, and keep a payment from marking the invoice
   paid.
+- **An invoice without a `number` gets the next one of the series**: `INV-2026-0001`,
+  `INV-2026-0002`, starting at 1 again each calendar year. The format, the time zone that decides
+  the year, the first number and whether drafts take a number are options, see
+  [Invoice numbers](https://github.com/xtr-dev/payload-billing/blob/main/docs/invoices.md#invoice-numbers).
 - `customerInfo` and `billingAddress` are required as long as the plugin's `customerRelationSlug`
   option is not set. With that option an invoice can point at a customer document instead, see
   [Customers](https://github.com/xtr-dev/payload-billing/blob/main/docs/configuration.md#customers).
@@ -571,7 +640,7 @@ Which function to call depends on the situation and the provider. `refundPayment
 | Situation | Mollie, test provider | Stripe |
 |---|---|---|
 | Pay money back from your code | `refundPayment` | Refund in the Stripe dashboard |
-| Staff create a refund in the admin panel or over REST | Turn on the `refundJobs` option, or the refund is stored and never sent | The create is refused, unless the refund has `manual` set, which keeps it as a record that is never sent, or has Stripe's refund id in `providerId`, which records a refund made in the Stripe dashboard |
+| Staff create a refund in the admin panel or over REST (needs `create` [access](#set-access-who-may-read-and-write) on refunds) | Turn on the `refundJobs` option, or the refund is stored and never sent | The create is refused, unless the refund has `manual` set, which keeps it as a record that is never sent, or has Stripe's refund id in `providerId`, which records a refund made in the Stripe dashboard |
 | A refund stayed `pending` because the provider was unreachable | `processPendingRefunds(payload)` from a cron, or `refundJobs` | Does not occur |
 | A refund is `processing` and Mollie's webhook cannot reach you | `syncOpenRefunds(payload)` from a cron, or `refundJobs` | Does not occur |
 | The refund was made in the provider's dashboard | Mollie: nothing, the webhook creates the refund document | The webhook updates only the payment's status. To have a refund document as well, create one with Stripe's refund id (`re_...`) in `providerId` |
@@ -595,6 +664,45 @@ One sends each new refund document that has no `providerId`. The other runs
 [docs/refunds.md](https://github.com/xtr-dev/payload-billing/blob/main/docs/refunds.md) has the
 full table, every outcome of `refundPayment`, idempotency keys, refund hooks, refund jobs and how
 concurrent refunds are kept below the payment's amount.
+
+## Invoice PDFs
+
+The plugin can render an invoice as a PDF. It is off until you set the `invoicePdf` option, and
+it needs [pdfmake](https://www.npmjs.com/package/pdfmake) in your project, which is an optional
+peer dependency:
+
+```bash
+pnpm add pdfmake
+```
+
+```typescript
+import { defineInvoicePdf } from '@xtr-dev/payload-billing/pdf'
+
+billingPlugin({
+  invoicePdf: defineInvoicePdf({
+    seller: {
+      name: 'Example Studio B.V.',
+      address: ['Examplestreet 1', '1000 AA Amsterdam', 'Netherlands'],
+      taxId: 'NL000000000B01',
+    },
+  }),
+})
+```
+
+- `GET /api/invoices/:id/pdf` answers with the PDF for whoever may read the invoice, and answers
+  everyone else what `GET /api/invoices/:id` answers them.
+- `renderInvoicePdf({ payload, id })`, from `@xtr-dev/payload-billing/pdf`, returns the PDF as a Buffer, for an email attachment or a
+  job.
+- The default template prints the seller, the customer, the lines, the totals with a row per tax
+  rate, and page numbers. Its texts are English and can each be replaced through `labels`.
+- A `beforeRender` hook changes the document, and `template` replaces it.
+- One PDF is rendered at a time per process. The others wait in a queue in which one user holds
+  at most two places, and a full queue answers 503 with `Retry-After`.
+- The default font has Latin, Greek and Cyrillic letters. A character it lacks is printed as
+  `�`; add a font of your own for other scripts.
+
+[Invoice PDFs](https://github.com/xtr-dev/payload-billing/blob/main/docs/invoice-pdf.md) has the
+options, the hook with examples, fonts for other scripts and what was not tested.
 
 ## Limits and known caveats
 
@@ -623,10 +731,23 @@ concurrent refunds are kept below the payment's amount.
   yours, is still an HTTP 500 with Payload's generic message and the reason in the server log.
 - At most 1000 refunds per payment are counted when a refund is checked against the payment's
   amount.
-- A generated invoice number is the clock's millisecond and three random digits. One server never
-  hands out the same number twice. Two servers that create an invoice in the same millisecond draw
-  the same digits once in a thousand times; the second create then fails on the unique `number`
-  and can be sent again.
+- **An issued or paid invoice can be edited by everyone who may update invoices**, lines and
+  totals included, unless you set `invoices: { lockTotals: 'issued' }` (or `'paid'`). See
+  [Locking issued invoices](https://github.com/xtr-dev/payload-billing/blob/main/docs/invoices.md#locking-issued-invoices).
+- Invoice numbers are unique and consecutive, but a create that fails after its number was
+  drawn uses the number up on MongoDB and on SQLite without transactions. On Postgres the
+  number is given back. See
+  [What a series without gaps needs](https://github.com/xtr-dev/payload-billing/blob/main/docs/invoices.md#what-a-series-without-gaps-needs).
+- **On SQLite, one server process has to be the only program that writes to the database
+  file.** After another program has written to it while the server runs, Payload's SQLite
+  adapter can answer writes that are not stored, and after a restart invoice numbers are
+  handed out a second time. Use Postgres, or `invoiceNumbers: 'timestamp'`, when you cannot
+  rule that out. See
+  [What each database guarantees](https://github.com/xtr-dev/payload-billing/blob/main/docs/invoices.md#what-each-database-guarantees).
+- On MongoDB without a replica set, a `void` that an admin saves in the same milliseconds in
+  which the provider reports the payment can be answered with success and still end up
+  `paid` (5 of 400 measured rounds). A replica set of one node prevents it. See
+  [What each database guarantees](https://github.com/xtr-dev/payload-billing/blob/main/docs/invoices.md#what-each-database-guarantees).
 - The test provider's `checkoutUrl` and Mollie's default webhook URL assume Payload's API is
   served under `/api`. With another `routes.api`, pass Mollie's `webhookUrl` option yourself. The
   test provider's checkout page has no such option.
@@ -649,7 +770,7 @@ concurrent refunds are kept below the payment's amount.
   with `enabled: false`.
 - **`The Stripe provider needs the "stripe" package, which is not installed`**, or the same for
   Mollie and `@mollie/api-client`. Payload fails to start with this error when a provider is in
-  `providers` and its SDK is not in your project. Run `pnpm add stripe` or
+  `providers` and its SDK is not in your project. Run `pnpm add stripe@22` or
   `pnpm add @mollie/api-client`.
 - **Payload fails to start with an error about `testProvider`.** The test provider is enabled
   while `NODE_ENV` is `production`.
@@ -670,6 +791,12 @@ The `docs` folder is not in the npm package. The links go to GitHub.
   invoice, expiring pending payments.
 - [Providers](https://github.com/xtr-dev/payload-billing/blob/main/docs/providers.md): options,
   endpoints and scenarios of each provider, the server URL, custom providers.
+- [Invoices](https://github.com/xtr-dev/payload-billing/blob/main/docs/invoices.md): invoice
+  numbers, the date of issue, drafts, what a series without gaps needs, and tax: categories,
+  prices including or excluding tax, rounding and the breakdown per rate.
+- [Invoice PDFs](https://github.com/xtr-dev/payload-billing/blob/main/docs/invoice-pdf.md): the
+  endpoint and `renderInvoicePdf`, the default template, labels, fonts, the `beforeRender` hook,
+  replacing the template, attaching the PDF to an email.
 - [Refunds](https://github.com/xtr-dev/payload-billing/blob/main/docs/refunds.md): issuing,
   recording and following refunds, refund hooks and jobs.
 - [Configuration](https://github.com/xtr-dev/payload-billing/blob/main/docs/configuration.md): all

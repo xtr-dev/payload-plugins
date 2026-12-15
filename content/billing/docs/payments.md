@@ -90,6 +90,65 @@ status: after a declined attempt the PaymentIntent is back in `requires_payment_
 the error in `last_payment_error` until the customer tries again. The webhook knows the attempt
 failed from the event's type, and `syncPaymentFromProvider` from that error.
 
+### A form saved after the provider's message
+
+An admin who has a payment's form open while the provider reports that the payment succeeded
+holds a form with `status: 'pending'` in it. Saving it does not set the payment back, for
+callers of the API (REST, GraphQL, the admin panel, the Local API with `overrideAccess: false`):
+
+- An update that sends another `updatedAt` than the stored one, older or later, is refused
+  with a 409, "This payment was changed after you opened it. Reload it and make your change
+  again". The admin panel's form sends `updatedAt` with every save.
+- A payment that is `succeeded`, `partially_refunded` or `refunded` is set to a status outside
+  those three, or has its `invoice` emptied, only by an update that sends the payment's
+  current `updatedAt`. Without it the update is refused with a 400. A bulk update that sets a
+  status without `updatedAt` cannot do it; one that sends an `updatedAt` changes only a payment
+  whose stored `updatedAt` is exactly that value. While an invoice records the payment, its
+  `invoice` cannot be emptied at all, see [One payment, one invoice](#one-payment-one-invoice).
+
+- The `invoice` and the `amount` of a payment that is `succeeded`, `partially_refunded` or
+  `refunded` cannot be changed, with or without `updatedAt`: the update is refused with a 400.
+  They record which invoice the money was collected for and how much it was. This includes
+  giving an invoice to such a payment that has none. Sending back the values the payment has
+  is no change, so the admin panel's form, which sends every field, saves as before.
+- A payment that is `refunded` or `partially_refunded` is not set back to `succeeded` when
+  one of its refunds went through (a refund with status `succeeded`), for a part of the amount
+  or all of it: 400. A payment whose refunds all failed or were canceled can be set back.
+
+Your own code through the Local API is not held to any of this, and neither are the plugin's
+own writes. With `overrideAccess: false`, pass `context: { billingAllowStatusBack: true }` to
+allow it for one update. The same rules protect a paid invoice, see
+[A form saved after the payment](./invoices.md#a-form-saved-after-the-payment).
+
+### When a payment marks its invoice paid
+
+A payment looks at its invoice, and marks it paid when it covers it, at these moments only:
+
+| What happens | Invoice settled |
+|---|---|
+| The payment is created as `succeeded`, or an update changes its status to `succeeded` (any caller) | Yes |
+| The plugin stores a provider's report that the payment succeeded: a webhook, `syncPaymentFromProvider`, the expiry job's check, the test provider's checkout. Also when the payment already was `succeeded` (a webhook delivered again) | Yes |
+| Any other update of a payment that already is `succeeded`: a description, the whole form saved from the admin panel, `status: 'succeeded'` sent again over REST or by your own code | No |
+
+So an invoice you set back to `open` or `draft` by hand stays that way while you edit its
+payment. It becomes `paid` again when the provider reports the payment again, which Mollie
+does for every change on the payment and any provider does after a webhook that was answered
+with an error. If the invoice is to stay unpaid, refund the payment, or take the payment off
+the invoice: empty `payment` on the invoice first, then `invoice` on the payment (each with
+the document's current `updatedAt`, or from your own code). The order matters, see
+[One payment, one invoice](#one-payment-one-invoice).
+
+The repeated report is also what settles an invoice whose update failed when the payment first
+succeeded, on a database without transactions (a hook of yours that threw). For a provider
+that cannot be asked again (the test provider, or a payment your own code set to `succeeded`),
+settle such an invoice yourself: `payload.update({ collection: 'invoices', id, data: { status:
+'paid', payment: payment.id } })`.
+
+To record that a payment paid another invoice than the one it points at, do it from your
+own code in two steps: empty `payment` on the invoice that records it now, then set the
+invoice it did pay to `paid` with its `payment`. The second step points the payment at that
+invoice. See [One payment, one invoice](#one-payment-one-invoice).
+
 `requires_capture` is the status of a PaymentIntent that is authorised and waits for you to
 capture it: the amount is held on the customer's payment method and no money has moved. The
 plugin's own PaymentIntents capture automatically, so a payment reaches this status only when you
@@ -304,6 +363,122 @@ been `pending` for longer than a threshold, and cancels the ones that are still 
 [Expire pending payments](#expire-pending-payments).
 
 **Test provider.** Open the payment's `checkoutUrl` again and pick a scenario.
+
+## One payment, one invoice
+
+A payment is the payment of at most one invoice. `invoice.payment` is the payment an invoice
+records as the one that paid it, and `payment.invoice` is the invoice a payment was made for.
+The plugin keeps the two in step with one rule:
+
+> An invoice records only a payment that points at that invoice.
+
+A payment has one `invoice`, so two invoices can never record the same payment. The rule
+holds for every caller: REST, GraphQL, the admin panel, and your own code through the Local
+API. It is about what the data may say, not about who asks.
+
+What follows from it:
+
+- **Giving an invoice a `payment`** (on create, or by an update that changes the field, such
+  as marking an invoice `paid` by hand with its payment) writes the invoice into that payment.
+  A payment that another invoice records is refused with a 400 at `payment`.
+- **A payment that points at another invoice** which does not record it (a payment that was
+  started for that invoice and never became its payment) is refused for a caller of the API
+  as well: empty `invoice` on the payment first. Your own code takes such a payment over
+  without that step.
+- **A payment's `invoice` cannot be emptied or changed while an invoice records the payment**
+  (400 at `invoice`). To move a payment, take it off the invoice first: empty `payment` on
+  the invoice. That leaves the invoice's status as it is, so a `paid` invoice stays `paid`,
+  now without a recorded payment, like an invoice that was marked paid by hand. Then change
+  the payment, or give it to another invoice.
+- **Two requests that reach for one payment at the same moment** are decided by the
+  database: one of them links the payment, the other is answered 409 (on MongoDB with a
+  replica set it can be a 503, "try again"). This holds on every database, with and without
+  transactions.
+- **Your own code that takes a payment over at the moment its invoice starts to record it**
+  is decided by the database as well, although the payment's `invoice` does not change on
+  the invoice's side. Both requests write the payment itself: each adds one to a counter on
+  the payment, and the takeover only moves the payment while the counter still holds the
+  number it left there. One of the two has the payment afterwards, never both. An ordinary
+  save of the payment at the same moment (a note in the admin panel, the provider's report)
+  does not change who gets it, whatever the clock of the server that runs it says. The
+  request that does not get the payment is answered as follows.
+
+  | Who loses | When | Answer |
+  |---|---|---|
+  | Your code (the takeover) | The invoice recorded the payment before your code looked at it | 400, "This payment is the payment of another invoice" |
+  | Your code (the takeover) | The other request wrote the payment's link between your code's look and its write | 409, "Another request changed the link between this payment and its invoice at the same moment" |
+  | The invoice's update | Your code had moved the payment before the update looked at it | 400, "This payment belongs to another invoice" |
+  | The invoice's update | Your code moved the payment while the update was at work | 409. The payment is taken off the invoice again, and a status the same update changed is set back |
+  | Either | On MongoDB with a replica set and transactions, the database ended the request for the other one | 503, "try again". Nothing of the request is stored |
+
+  On MongoDB with a replica set and transactions, an ordinary save of the payment at that
+  same moment can end both requests with a 503, and can itself be ended, see
+  [Write conflicts on MongoDB](./configuration.md#databases-and-transactions). Nothing of an ended request is stored, and
+  each of them can be sent again.
+
+- **The counter is the hidden field `linkCounter` of a payment.** It is not part of what a
+  payment says. The API and the admin panel do not show it, and a value for it in a document
+  that is created or saved is ignored, so sending a whole payment back does not change it.
+  Only the plugin's own statements add to it. Do not write it from your own code past
+  Payload's operations (`payload.db`, SQL).
+
+  One case writes past the plugin without your code doing so. If you turn on `versions` for
+  the payments collection (the plugin does not), restoring a version of a payment on an older
+  Payload (3.37.0 is one) writes the stored version straight to the database, without any
+  hook: the `invoice` of that version comes back as it was, also when another invoice
+  records the payment by now, and the counter does not keep its value, because a version holds
+  no counter. Payload 3.96.0 runs the hooks for a restore: a restore that would break the rule
+  is refused with a 400, and the counter stays. On an older Payload, do not restore
+  versions of payments that are linked to an invoice.
+- **A payment's `updatedAt` stays as it is when the invoice it points at starts to record
+  it.** Nothing of the payment changes for a reader then. It moves, and your hooks on
+  payments run, when the payment is pointed at another invoice than before.
+- **A new invoice whose payment cannot be linked is not stored.** That is the invoice that
+  loses to another request, and also one whose payment could not be updated for another
+  reason, such as a hook of yours on payments that throws. On a database without transactions
+  (SQLite by default, MongoDB without a replica set) the invoice has been stored by then. The
+  plugin removes it again, so a caller that tries again does not get a second invoice. The
+  number it drew stays used.
+- **An update of many invoices that names one payment** gives it to one of them. The others
+  are answered with an error that says the request gave the payment to more than one
+  invoice.
+- **A request that stops halfway** does not leave an invoice with a payment that does not
+  point at it. After an update has stored an invoice with a new payment, the plugin writes
+  the payment once more, which only works while the payment points at the invoice. When the
+  request lost its database transaction in between (MongoDB ended it for another request, or
+  an operation of a hook failed with the request), the payment is taken off the invoice
+  again, a status the same update changed is set back, and the update is answered 503. This matters most in an update
+  of many invoices, which goes on after one of its invoices failed.
+- **Several payments can point at one invoice.** That is a second attempt to pay it, see
+  [Two payments for one invoice](#two-payments-for-one-invoice). The invoice records one of
+  them, and when a later one succeeds for an invoice that is not paid yet, it replaces the
+  one recorded before.
+
+Sending back the link a document already has is no change and is never refused.
+
+Documents from 0.16.0 or older can break the rule, because those versions did not write an
+invoice into its payment on an update. They keep working, a second invoice is still refused
+for such a payment, and the upgrade step `linkRecordedPayments` writes the missing links. See
+the [upgrade notes](../UPGRADING.md).
+
+## Who may link a payment and an invoice
+
+On top of that rule, a caller of the API (REST, GraphQL, the admin panel, the Local API with
+`overrideAccess: false`) can only link a document that the caller can read, by the `read`
+access you configured for its collection. `invoice.payment` and `payment.invoice` both refuse
+another document with HTTP 400 at the field, on create and on update, and a document that does
+not exist gets the same answer.
+
+Your own code (the Local API with default access) is not asked what it can read, and you can
+allow the same for one `overrideAccess: false` call with
+`context: { billingAllowStatusBack: true }`. That context also lets the call take over a
+payment that points at another invoice. It does not lift the rule of
+[One payment, one invoice](#one-payment-one-invoice).
+
+A payment carries no customer of its own. Whether a payment that has no invoice yet belongs
+to the caller is therefore decided by your `read` access on payments alone: with the default
+`read` access every user of the admin collection can read every payment, and so link it once
+you let that user write (see [access control](./configuration.md#access-control)).
 
 ## Two payments for one invoice
 
