@@ -1,8 +1,8 @@
 {
-  "tag": "v0.17.1",
-  "ref": "v0.17.1",
-  "version": "0.17.1",
-  "published": "2026-12-15T19:01:34Z",
+  "tag": "v0.18.0",
+  "ref": "v0.18.0",
+  "version": "0.18.0",
+  "published": "2026-12-16T14:46:23Z",
   "docs": [
     "docs/configuration.md",
     "docs/invoice-pdf.md",
@@ -11,6 +11,7 @@
     "docs/providers.md",
     "docs/reference.md",
     "docs/refunds.md",
+    "docs/upgrade-steps.md",
     "UPGRADING.md"
   ]
 }
