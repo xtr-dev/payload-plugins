@@ -1,6 +1,6 @@
 # Retries, failure and the run timeout
 
-What happens when a workflow step fails. The terms *workflow*, *step document*, *workflow step*, *run* and *job* are defined under [Concepts](./concepts.md).
+What happens when a workflow step fails. The terms *workflow*, *step document*, *workflow step*, *run* and *job* are defined in the [README](../README.md#concepts).
 
 ## Four things called "retry"
 

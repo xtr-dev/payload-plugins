@@ -1,26 +1,17 @@
 {
   "tag": "v0.13.0",
-  "ref": "7bb149973904d016da80483fdb6b661a0c0875ce",
+  "ref": "v0.13.0",
   "version": "0.13.0",
   "published": "2026-12-14T10:49:26Z",
   "docs": [
     "docs/SEEDING_WORKFLOWS.md",
-    "docs/api.md",
-    "docs/concepts.md",
-    "docs/expressions.md",
     "docs/field-policy.md",
-    "docs/getting-started.md",
     "docs/http-request-step.md",
-    "docs/options.md",
     "docs/retries-and-timeout.md",
     "docs/run-as.md",
     "docs/runs.md",
     "docs/scheduled-triggers.md",
-    "docs/security.md",
-    "docs/steps.md",
     "docs/transactions.md",
-    "docs/triggers.md",
-    "docs/troubleshooting.md",
     "UPGRADING.md"
   ]
 }
