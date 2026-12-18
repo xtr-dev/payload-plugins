@@ -40,7 +40,7 @@ units for currencies without decimals such as JPY.
 | `billingAddress` | `{ line1, line2?, city, state?, postalCode, country }`. `country` is two letters |
 | `status` | `draft` (default), `open`, `paid`, `void`, `uncollectible` |
 | `currency` | ISO 4217 code. Defaults to `USD` |
-| `items` | At least one `{ description, quantity, unitAmount }`. `quantity` is a whole number of at least 1, `unitAmount` a whole number of at least 0, see [Amounts](./invoices.md#amounts). `totalAmount` is calculated. Optional per line: `taxCategory` (a key of the `tax.categories` option) or `taxRate` (percent), with `taxLabel` and `taxReason`. See [Tax](./invoices.md#tax) |
+| `items` | At least one `{ description, quantity, unitAmount }`. `quantity` is a whole number of at least 1, `unitAmount` a whole number, negative for a [credit line](./invoices.md#credit-lines), see [Amounts](./invoices.md#amounts). `totalAmount` is calculated. Optional per line: `taxCategory` (a key of the `tax.categories` option) or `taxRate` (percent), with `taxLabel` and `taxReason`. See [Tax](./invoices.md#tax) |
 | `pricesIncludeTax` | Whether `unitAmount` and `discountAmount` include tax. Defaults to `false` |
 | `subtotal` | Sum of the items' `totalAmount`. Calculated |
 | `discountAmount` | A whole number from 0 up to `subtotal`. Defaults to 0 |
@@ -128,6 +128,7 @@ From `@xtr-dev/payload-billing`:
 | Function | Arguments | Returns | Throws when |
 |---|---|---|---|
 | `billingPlugin` | `config?: BillingPluginConfig` | A Payload plugin | |
+| `getBillingCollections` | `config` (in a plugin listed after `billingPlugin`) or `payload` | `{ payments, invoices, refunds, disabled }`: the slugs the collections were registered under, and whether the plugin is disabled. `null` when `billingPlugin` is not in the config, or comes later in `plugins`. See [Collection slugs and extensions](./configuration.md#collection-slugs-and-extensions) | |
 | `calculateInvoiceTotals` | `{ lines, discountAmount?, pricesIncludeTax?, taxAmountOverride? }`. A line is `{ amount, taxRate?, taxCategory?, taxLabel?, taxReason? }` | `{ subtotal, taxAmount, amount, taxBreakdown }`: what the invoices collection would store, see [The stored breakdown](./invoices.md#the-stored-breakdown). Reads no database | `RangeError` for an amount that is not a whole number, a rate it cannot read, a discount below 0 or above the subtotal, or a total above the [maximum](./invoices.md#amounts) |
 | `calculateRefundTax` | `refundAmount`, `invoice: { amount, taxAmount, taxBreakdown }`, optional `{ paymentAmount?, earlierRefunds? }` | `{ taxAmount, taxBreakdown }`, or `null` for an invoice without an amount. See [The tax in a refund](./refunds.md#the-tax-in-a-refund) | `RangeError` for an amount that is not a whole number from 0 |
 | `testProvider` | `config: TestProviderConfig` | A provider, or `undefined` when `enabled` is `false` | |
