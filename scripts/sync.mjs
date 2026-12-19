@@ -2,7 +2,7 @@
 // Copies each plugin's README.md, docs/*.md and any extraDocs from its latest GitHub release into content/<slug>/.
 // Docs are taken from the release tag, so the manual describes the version on npm. Documentation-only
 // commits never cause a release, though, so when every file changed on the default branch since the
-// tag is documentation or repo housekeeping (see DOCS_ONLY), the docs come from that branch's head.
+// tag is documentation or repo housekeeping (see isNonCode), the docs come from that branch's head.
 // Set GITHUB_TOKEN to raise the API rate limit (the GitHub Actions token is enough).
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -26,8 +26,24 @@ async function raw(repo, ref, path, { optional = false } = {}) {
   return res.text()
 }
 
-// Paths whose changes cannot alter what the npm package does.
-const DOCS_ONLY = /(\.md$|^docs\/|^\.github\/|^LICENSE$|^\.gitignore$)/
+// Paths whose changes cannot alter what the npm package does. Every plugin publishes only dist/ and a
+// few top-level Markdown files (the "files" field in its package.json), so docs, CI, tests, test and
+// lint config, and agent notes are not in the package.
+const DOCS_ONLY = /(\.md$|^docs\/|^\.github\/|^\.claude\/|^LICENSE$|^\.gitignore$)/
+// Test and tooling paths, matched outside src/ only: tsc can compile a test file under src/ into dist/.
+const NON_CODE = new RegExp(
+  [
+    '(^|/)(upgrade-test|tests|test|dev|__tests__)/',
+    '\\.(test|spec)\\.[^/]+$',
+    '(^|/)(vitest|playwright)[^/]*\\.config\\.[^/]+$',
+    '(^|/)knip[^/]*$',
+  ].join('|'),
+)
+
+/** True when a change to this repo path cannot change the published npm package. */
+export function isNonCode(path) {
+  return DOCS_ONLY.test(path) || (!path.startsWith('src/') && NON_CODE.test(path))
+}
 
 /** The commit to read docs from: the default branch's head if only docs changed since the tag, else the tag. */
 async function docsRef(repo, tag) {
@@ -35,11 +51,12 @@ async function docsRef(repo, tag) {
   const cmp = await api(`repos/${repo}/compare/${tag}...${info.default_branch}`)
   if (!cmp || cmp.ahead_by === 0) return tag
   // The compare API lists at most 300 files; with more, play safe and stay on the tag.
-  if (cmp.files.length >= 300 || !cmp.files.every((f) => DOCS_ONLY.test(f.filename))) return tag
+  if (cmp.files.length >= 300 || !cmp.files.every((f) => isNonCode(f.filename))) return tag
   return cmp.commits.at(-1).sha
 }
 
-for (const p of plugins) {
+// Importing this file (as the test does) must not run the sync.
+if (import.meta.url === `file://${process.argv[1]}`) for (const p of plugins) {
   const release = await api(`repos/${p.repo}/releases/latest`)
   if (!release) throw new Error(`${p.repo} has no GitHub release; publish one before adding it to plugins.json`)
   const tag = release.tag_name
