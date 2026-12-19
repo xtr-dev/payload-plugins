@@ -7,7 +7,7 @@
     "sync": "node scripts/sync.mjs",
     "build": "node scripts/build.mjs",
     "dev": "node scripts/build.mjs && npx --yes serve dist",
-    "test": "node --test scripts/sync.test.mjs"
+    "test": "node --test scripts/*.test.mjs"
   },
   "dependencies": {
     "marked": "^18.4.1",

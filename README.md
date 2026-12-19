@@ -15,7 +15,7 @@ https://plugins.xtr.dev/.
 
 ## How the docs stay in sync
 
-Each plugin repo stays the source of truth for its own documentation. Don't edit `content/` here,
+Each plugin repo stays the source of truth for its own documentation. Do not edit `content/` here,
 because the next sync overwrites it.
 
 1. `npm run sync` reads each plugin's latest GitHub release and copies `README.md`, every
@@ -55,3 +55,21 @@ npm ci
 npm run sync   # optional: set GITHUB_TOKEN to avoid the API rate limit
 npm run dev    # builds and serves dist/
 ```
+
+## Site features
+
+The dark-themed page shell includes a keyboard skip link, named heading permalinks,
+current-page and current-section markers, and an expandable “On this page” list in
+the mobile menu. Search loads a compact local index only when focused. It matches
+titles, headings and inline code without a server or external service. Use / to
+focus search, arrow keys to select, Enter to navigate and Escape to close results.
+Search is hidden when JavaScript is unavailable.
+
+Each manual shows its documentation source beside the package version, including
+a commit link when sourced from main, followed by the date of the last commit to this repository, which is when the site content last changed. Set
+`SOURCE_DATE_EPOCH` to the deployment timestamp; otherwise the latest checkout
+commit date is used for reproducible output.
+
+Run `npm test` for sync and site-data tests, then `npm run build` and
+`node scripts/check-links.mjs` to validate generated internal links and fragments.
+The search index intentionally omits full page text.
