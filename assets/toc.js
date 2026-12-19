@@ -16,7 +16,9 @@
     const link = links.get(active.id)
     if (link === current) return
     current?.classList.remove('active')
+    current?.removeAttribute('aria-current')
     link.classList.add('active')
+    link.setAttribute('aria-current', 'location')
     current = link
     // Keep the entry visible when the sidebar scrolls on its own.
     const s = side.getBoundingClientRect(), r = link.getBoundingClientRect()

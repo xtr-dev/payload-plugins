@@ -2,6 +2,8 @@
 // Renders content/ (written by sync.mjs) into a static site in dist/.
 // Every link inside the site is relative, so dist/ works under any base path
 // (GitHub Pages project path, a subfolder of xtr.dev, or a domain of its own).
+import { execFileSync } from 'node:child_process'
+import { provenance, indexPage } from './site-data.mjs'
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, join, posix } from 'node:path'
 import { Marked } from 'marked'
@@ -59,10 +61,13 @@ function rewriteHref(href, { plugin, release, mdPath, image }) {
 function render(md, ctx) {
   const slug = slugger()
   const toc = []
+  const headings = []
+  const terms = []
   let title = null
   const marked = new Marked({ gfm: true })
   marked.use({
     walkTokens(token) {
+      if (token.type === 'codespan') terms.push(token.text)
       if (token.type === 'link') token.href = rewriteHref(token.href, ctx)
       if (token.type === 'image') token.href = rewriteHref(token.href, { ...ctx, image: true })
     },
@@ -85,13 +90,17 @@ function render(md, ctx) {
       heading({ tokens, depth, text }) {
         const inner = this.parser.parseInline(tokens)
         const id = slug(text)
-        if (depth === 1 && !title) title = inner.replace(/<[^>]+>/g, '')
-        if (depth === 2) toc.push({ id, text: inner.replace(/<[^>]+>/g, '') })
-        return `<h${depth} id="${id}"><a class="anchor" href="#${id}" aria-hidden="true">#</a>${inner}</h${depth}>\n`
+        // Plain heading text from the Markdown tokens, not from the rendered HTML: the HTML has
+        // entities such as &#39; that esc() would escape a second time in the sidebar and title.
+        const plain = tokens.map((t) => t.text ?? '').join('').replace(/<[^>]+>/g, '')
+        headings.push({ id, text: plain })
+        if (depth === 1 && !title) title = plain
+        if (depth === 2) toc.push({ id, text: plain })
+        return `<h${depth} id="${id}"><a class="anchor" href="#${id}" aria-label="Link to section: ${esc(plain)}">#</a>${inner}</h${depth}>\n`
       },
     },
   })
-  return { html: marked.parse(md), title, toc }
+  return { html: marked.parse(md), title, toc, headings, terms }
 }
 
 /** The plugin's solid icon as inline SVG; it takes its colour from CSS `color`. */
@@ -120,6 +129,7 @@ ${plugin ? `<link rel="icon" href="${favicon(plugin)}" type="image/svg+xml">` : 
 <script>try{if(localStorage.getItem('side')==='closed')document.documentElement.classList.add('side-closed')}catch{}</script>
 </head>
 <body>
+<a class="skip" href="#main-content">Skip to content</a>
 <div class="shell">
   <aside class="side" aria-label="Plugins">
     <div class="top">
@@ -132,8 +142,15 @@ ${plugin ? `<link rel="icon" href="${favicon(plugin)}" type="image/svg+xml">` : 
       <p class="out"><a href="https://xtr.dev/">xtr.dev</a><a href="https://github.com/xtr-dev">GitHub</a></p>
     </div>
   </aside>
-  <main class="doc">${body}</main>
+  <main class="doc" id="main-content" tabindex="-1">
+<div class="search" hidden data-index="${up}search.json">
+<label for="search-input">Search docs</label>
+<input id="search-input" type="search" role="combobox" aria-autocomplete="list" aria-controls="search-results" aria-expanded="false" autocomplete="off" placeholder="Search docs (/)" >
+<ul id="search-results" role="listbox" hidden></ul>
+<p class="search-count" role="status" aria-live="polite"></p>
+</div>${body}</main>
 </div>
+<script src="${up}assets/search.js" defer></script>
 <script src="${up}assets/toc.js" defer></script>
 <script src="${up}assets/side.js" defer></script>
 </body>
@@ -150,8 +167,8 @@ function sideNav(current, pages, toc, depth) {
         ? `<ul class="pages">${pages
             .map((pg) => {
               const here = pg.file === current.file
-              const heads = here && toc.length ? `<ul class="toc">${toc.map((h) => `<li><a href="#${h.id}">${esc(h.text)}</a></li>`).join('')}</ul>` : ''
-              return `<li${here ? ' class="here"' : ''}><a href="${pg.file}">${esc(pg.label)}</a>${heads}</li>`
+              const heads = here && toc.length ? `<details class="section-list" open><summary>On this page</summary><ul class="toc">${toc.map((h) => `<li><a href="#${h.id}">${esc(h.text)}</a></li>`).join('')}</ul></details>` : ''
+              return `<li${here ? ' class="here"' : ''}><a href="${pg.file}"${here ? ' aria-current="page"' : ''}>${esc(pg.label)}</a>${heads}</li>`
             })
             .join('')}</ul>`
         : ''
@@ -164,6 +181,9 @@ await rm(dist, { recursive: true, force: true })
 await mkdir(join(dist, 'assets'), { recursive: true })
 await cp(join(root, 'assets'), join(dist, 'assets'), { recursive: true })
 
+// SOURCE_DATE_EPOCH allows reproducible deployment timestamps; otherwise use the checkout date.
+const built = new Date(Number(process.env.SOURCE_DATE_EPOCH ?? execFileSync('git', ['log', '-1', '--format=%ct'], { encoding: 'utf8' }).trim()) * 1000).toISOString()
+const searchIndex = []
 const overview = []
 for (const plugin of plugins) {
   const dir = join(root, 'content', plugin.slug)
@@ -177,9 +197,10 @@ for (const plugin of plugins) {
   }
   await mkdir(join(dist, plugin.slug), { recursive: true })
   for (const page of rendered) {
+    searchIndex.push(indexPage(plugin, page))
     // The READMEs open with their own icon, title and badges, so the site adds only one compact
     // line of package facts and links above each page instead of a second header.
-    const head = `<p class="plugbar" style="--c:${plugin.color}"><span>${esc(plugin.package)} · v${esc(release.version)}</span><a href="https://www.npmjs.com/package/${plugin.package}">npm</a><a href="https://github.com/${plugin.repo}/blob/${release.tag}/CHANGELOG.md">Changelog</a><a href="https://github.com/${plugin.repo}/blob/${release.ref ?? release.tag}/${page.mdPath}" aria-label="This page on GitHub" title="This page on GitHub"><svg class="gh" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></a></p>`
+    const head = `<p class="plugbar" style="--c:${plugin.color}"><span>${esc(plugin.package)} · v${esc(release.version)}</span><span class="provenance">${(release.ref ?? release.tag) === release.tag ? esc(provenance(release)) : `<a href="https://github.com/${plugin.repo}/commit/${release.ref}">${esc(provenance(release))}</a>`} · updated ${built.slice(0, 10)}</span><a href="https://www.npmjs.com/package/${plugin.package}">npm</a><a href="https://github.com/${plugin.repo}/blob/${release.tag}/CHANGELOG.md">Changelog</a><a href="https://github.com/${plugin.repo}/blob/${release.ref ?? release.tag}/${page.mdPath}" aria-label="This page on GitHub" title="This page on GitHub"><svg class="gh" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></a></p>`
     await writeFile(
       join(dist, plugin.slug, page.file),
       layout({
@@ -226,7 +247,7 @@ await writeFile(
   join(dist, 'status.json'),
   JSON.stringify(
     {
-      built: new Date().toISOString(),
+      built,
       plugins: Object.fromEntries(
         overview.map(({ plugin, release }) => [
           plugin.slug,
@@ -239,3 +260,5 @@ await writeFile(
   ) + '\n',
 )
 console.log(`built ${overview.length} plugins into dist/`)
+
+await writeFile(join(dist, 'search.json'), JSON.stringify(searchIndex) + '\n')
