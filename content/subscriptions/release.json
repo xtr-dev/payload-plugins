@@ -1,0 +1,17 @@
+{
+  "tag": "v0.1.0",
+  "ref": "v0.1.0",
+  "version": "0.1.0",
+  "published": "2026-12-19T12:05:50Z",
+  "docs": [
+    "docs/DESIGN.md",
+    "docs/collections.md",
+    "docs/dunning.md",
+    "docs/managing.md",
+    "docs/proration.md",
+    "docs/providers.md",
+    "docs/reference.md",
+    "docs/renewals.md",
+    "docs/subscriptions.md"
+  ]
+}
