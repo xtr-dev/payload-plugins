@@ -21,9 +21,15 @@ because the next sync overwrites it.
 1. `npm run sync` reads each plugin's latest GitHub release and copies `README.md`, every
    `docs/*.md` and any `extraDocs` listed in `plugins.json` (skipped while missing at the tag) from that tag into `content/<slug>/`.
    The manual therefore matches the version on npm. One exception: documentation-only commits
-   (`docs:`) never cause a release, so when every file changed on `main` since the tag is
-   Markdown, `docs/`, `.github/`, `LICENSE` or `.gitignore`, the docs come from `main` instead.
-   A change to code or `package.json` keeps the docs on the tag until the next release.
+   (`docs:`) never cause a release, so when no file changed on `main` since the tag ships in the
+   npm package, the docs come from `main` instead. These files do not ship:
+   - Markdown files, `docs/`, `.github/`, `.claude/`, `LICENSE` and `.gitignore`.
+   - Outside `src/`: `upgrade-test/`, `tests/`, `test/`, `dev/` and `__tests__/` at any depth,
+     `*.test.*` and `*.spec.*` files, `vitest*.config.*`, `playwright*.config.*` and `knip*`.
+
+   A change to anything else, such as `package.json`, `pnpm-lock.yaml` or a file under `src/`,
+   keeps the docs on the tag until the next release. `isNonCode` in `scripts/sync.mjs` holds the
+   rule, and `npm test` checks it.
 2. `npm run build` renders `content/` into a static site in `dist/`. Links between synced pages
    stay on the site. So do absolute `github.com/<repo>/blob/<ref>/` links to a synced page, which the READMEs use so they also work on npmjs.com. Other relative links go to the file on GitHub at the release tag.
 3. `.github/workflows/sync.yml` runs both steps every hour, commits changes to `content/` and
