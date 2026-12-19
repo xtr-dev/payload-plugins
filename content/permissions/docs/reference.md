@@ -87,7 +87,9 @@ In this table `ctx` is a `PayloadRequest` or `{ payload, user, req? }`. The help
 | `forget(ctx)` | `void` | Drops the capabilities worked out for this request. Call it after your own hook changed what the request's user holds, when the rest of the request should see the change |
 | `invalidateRoles(payload)` | `void` | Drops this server's copy of the roles. Needed only after writing roles straight to the database |
 
-What a user holds (their roles, capabilities, group memberships and grants, and the answers of `superAdmin`, `groupsOf` and `grantsFor`) is read once per request, the first time it is needed, and every later check on the same request (or the same `{ payload, user }` object) reuses it. For a request that logs in with a cookie, a token or an API key, the first time is when Payload authenticates the user, because the user's `permissions` field is computed then. The plugin reads it again when the request itself writes a role, a user's roles or a grant. On Payload before 3.90 there are two reads per request: Payload authenticates the user in a request of its own there, and the first check of the real request reads again. The cost of the read grows with the number of grants the user and their groups hold: it is one query, and every grant in it is looked at.
+What a user holds (their roles, capabilities, group memberships and grants, and the answers of `superAdmin`, `groupsOf` and `grantsFor`) is read once per request, the first time it is needed, and every later check on the same request (or the same `{ payload, user }` object) reuses it. For a request that logs in with a cookie, a token or an API key, the first time is when Payload authenticates the user, because the user's `permissions` field is computed then. The plugin reads it again when the request itself writes a role, a user's roles or a grant.
+
+On Payload before 3.90 there are two reads per request: Payload authenticates the user in a request of its own there, and the first check of the real request reads again. The cost of the read grows with the number of grants the user and their groups hold: it is one query, and every grant in it is looked at.
 
 Every check returns `false` for a user object without an `id`, or from an auth collection that is not in `userCollections`. A user object without a `collection` property is taken to be from the one user collection when there is one. When there are several, every check returns `false` for it.
 
@@ -125,10 +127,13 @@ Its slug is `permission-grants`, or the `grants.slug` option. It is added when t
 
 | Field | Type | Notes |
 |---|---|---|
+| `title` | text, hidden and read-only | The title of the holder and the title of the scope, such as `alice@example.com in Team A`. The plugin writes it on every save and ignores a value a client sends. It does not change when the holder or the scope is renamed later; it changes on the next save of the grant |
 | `holder` | relationship to the user collections and the group collections, required | A value is `{ relationTo, value }` |
 | `scope` | relationship to the scope collections and the collections with `documentGrants`, required | A value is `{ relationTo, value }` |
 | `roles` | relationship to `roles`, many | Roles held within the scope |
 | `capabilities` | text, many values | Capabilities held within the scope, besides those of the roles |
+
+The collection uses `title` as its title in the admin panel. The title of a holder or scope is the field its collection uses as title. A collection without one gives its id.
 
 Capability lists are text and not a select, so that adding or removing a capability in code is not a schema change on Postgres.
 
