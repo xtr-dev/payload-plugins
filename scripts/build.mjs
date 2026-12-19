@@ -4,7 +4,7 @@
 // (GitHub Pages project path, a subfolder of xtr.dev, or a domain of its own).
 import { execFileSync } from 'node:child_process'
 import { provenance, indexPage } from './site-data.mjs'
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, join, posix } from 'node:path'
 import { Marked } from 'marked'
 import { createHighlighter } from 'shiki'
@@ -17,6 +17,7 @@ const highlighter = await createHighlighter({ themes: ['github-dark-default'], l
 const root = new URL('..', import.meta.url).pathname
 const dist = join(root, 'dist')
 const plugins = JSON.parse(await readFile(join(root, 'plugins.json'), 'utf8'))
+const guides = JSON.parse(await readFile(join(root, 'guides.json'), 'utf8'))
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 
@@ -216,6 +217,25 @@ for (const plugin of plugins) {
   overview.push({ plugin, release })
 }
 
+// Guides (guides.json) are single pages from other repos, rendered at the site root. A guide that
+// sync.mjs has not written yet is left out, with its link on the homepage.
+const guideLinks = []
+const guideStatus = {}
+for (const guide of guides) {
+  const md = join(root, 'content', 'guides', `${guide.slug}.md`)
+  if (!(await access(md).then(() => true, () => false))) continue
+  const source = JSON.parse(await readFile(join(root, 'content', 'guides', `${guide.slug}.json`), 'utf8'))
+  // rewriteHref sends relative links to the file on GitHub at the synced commit.
+  const r = render(await readFile(md, 'utf8'), { plugin: { repo: source.repo }, release: { ...source, docs: [] }, mdPath: source.path })
+  const from = source.ref === source.tag ? `from ${source.tag}` : `from main @${source.ref.slice(0, 7)}`
+  const head = `<p class="plugbar" style="--c:#ffffff"><span>${esc(source.repo)} · ${esc(from)}</span><a href="https://github.com/${source.repo}/blob/${source.ref}/${source.path}">This page on GitHub</a></p>`
+  const file = `${guide.slug}.html`
+  await writeFile(join(dist, file), layout({ title: `${r.title ?? guide.title} · xtr.dev`, description: guide.summary, depth: 0, nav: sideNav(null, [], [], 0), body: head + r.html }))
+  searchIndex.push({ plugin: 'Guide', title: r.title ?? guide.title, url: file, headings: r.headings, terms: [...new Set(r.terms)].sort() })
+  guideLinks.push(`<li><a href="${file}">${esc(guide.title)}</a>: ${esc(guide.summary)}</li>`)
+  guideStatus[guide.slug] = { repo: source.repo, tag: source.tag, ref: source.ref, docsFrom: source.ref === source.tag ? 'release' : 'main' }
+}
+
 const cards = overview
   .map(
     ({ plugin, release }) => `<a class="card" href="${plugin.slug}/index.html" style="--c:${plugin.color}">
@@ -238,7 +258,7 @@ await writeFile(
     body: `<div class="eyebrow">Open source · MIT</div>
 <h1>Payload CMS plugins</h1>
 <p class="intro">Plugins for <a href="https://payloadcms.com">Payload 3</a> that I use in my own products. Each manual here is the documentation of the version currently on npm, rebuilt whenever a plugin is released.</p>
-<div class="cards">${cards}</div>`,
+<div class="cards">${cards}</div>${guideLinks.length ? `\n<h2 id="guides">How the plugins work together</h2>\n<ul class="guides">${guideLinks.join('')}</ul>` : ''}`,
   }),
 )
 // status.json records, per plugin, the release and the git ref the published docs were built from,
@@ -254,6 +274,7 @@ await writeFile(
           { repo: plugin.repo, tag: release.tag, version: release.version, ref: release.ref ?? release.tag, docsFrom: (release.ref ?? release.tag) === release.tag ? 'release' : 'main' },
         ]),
       ),
+      guides: guideStatus,
     },
     null,
     2,

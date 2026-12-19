@@ -42,6 +42,16 @@ workflow send a dispatch (needs a token with `contents: write` on this repo):
 gh api repos/xtr-dev/payload-plugins/dispatches -f event_type=plugin-released
 ```
 
+## Guides from other repos
+
+`guides.json` lists single pages that are not a plugin's manual, such as
+[How Kiln fits together](https://github.com/xtr-dev/payload-showcase/blob/main/docs/how-it-fits-together.md)
+from the Kiln demo (`xtr-dev/payload-showcase`). `npm run sync` copies each to
+`content/guides/<slug>.md` from the repo's latest `vX.Y.Z` tag, which need not have a GitHub release,
+or from `main` under the same documentation-only rule as the plugins. When the page is not at that
+commit, the guide is skipped and the copy from an earlier sync stays. `npm run build` renders each
+copied guide at `<slug>.html` and links it from the homepage under "How the plugins work together".
+
 ## Adding a plugin
 
 Add an entry to `plugins.json` (`slug`, `repo`, `package`, `title`, `color`, `icon` (SVG path data on a 24-unit grid, drawn with an even-odd fill), `summary`, and

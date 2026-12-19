@@ -125,3 +125,5 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0; }
 .search li:hover, .search li[aria-selected=true] { background: var(--line); color: var(--yellow); }
 .search-count { font-size: 13px; margin: 4px 0; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+.guides { margin-top: 12px; padding-left: 1.2em; max-width: 46em; }
+.guides li { margin: 6px 0; }
