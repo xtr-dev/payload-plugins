@@ -33,7 +33,9 @@ No schema change.
 
 No schema change.
 
-- **Users of other auth collections are refused.** Before, the access rules compared only the id and `role` of the signed-in user, so a user of a second auth collection could read broadcasts, was treated as the `users` document with the same id, and was an admin with `role: 'admin'`. Such a user now gets 403 from the four collections and the plugin's endpoints. If your admins live in another auth collection, set [`isAdmin`](https://github.com/xtr-dev/payload-notifications/blob/main/docs/access.md#using-a-different-admin-rule), for example `isAdmin: ({ req }) => req.user?.collection === 'admins'`.
+- **Users of other auth collections are refused.** Before 0.4.0, the access rules compared only the id and `role` of the signed-in user. A user of a second auth collection could read broadcasts, was treated as the `users` document with the same id, and was an admin with `role: 'admin'`.
+
+  Such a user now gets 403 from the four collections and the plugin's endpoints. If your admins live in another auth collection, set [`isAdmin`](https://github.com/xtr-dev/payload-notifications/blob/main/docs/access.md#using-a-different-admin-rule), for example `isAdmin: ({ req }) => req.user?.collection === 'admins'`.
 - **New option `isAdmin`.** If you worked around the fixed `role === 'admin'` check with `collectionOverrides`, you can replace the overrides with it. Without the option nothing changes for `users` documents.
 - **`readAt` follows `isRead`** on every write that sets `isRead`, not only through the read endpoints.
 - **Web push with channels on Postgres and MongoDB.** The default delivery (automatic pushes and `WebPushManager.sendToRecipient`) of a push with a `channel` failed on Postgres, and on MongoDB skipped browsers that subscribed without choosing channels. From 0.4.0 the plugin delivers both. A recipient with more than 10 active push subscriptions gets the push on all of them, where earlier versions stopped at 10.

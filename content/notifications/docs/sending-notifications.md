@@ -15,13 +15,13 @@ Who can see a notification depends on its `audience`:
 
 The plugin derives `audience` from the recipient only on create, and only when you leave `audience` out. It does not change when the recipient is removed later.
 
-- **Several users, but not all.** There is no audience for a list or a segment. Create one personal notification per user.
-- **New users and old broadcasts.** A user who signs up today sees every broadcast ever sent, and all of them count as unread. The [unread query](https://github.com/xtr-dev/payload-notifications/blob/main/docs/inbox.md#unread-notifications-and-the-unread-count) shows how to leave out broadcasts from before the user existed. Delete broadcasts you no longer want anyone to see.
-- **`message`** is a rich text field that uses the `editor` of your Payload config. A string is rejected with a `ValidationError`.
+- To reach several users but not all, create one personal notification per user. There is no audience for a list or a segment.
+- A user who signs up today sees every broadcast ever sent, and all of them count as unread. The [unread query](https://github.com/xtr-dev/payload-notifications/blob/main/docs/inbox.md#unread-notifications-and-the-unread-count) shows how to leave out broadcasts from before the user existed. Delete broadcasts you no longer want anyone to see.
+- `message` is a rich text field that uses the `editor` of your Payload config. A string is rejected with a `ValidationError`.
   - With Lexical, build the value with a function like `textMessage` from the [quick start](https://github.com/xtr-dev/payload-notifications/blob/main/docs/getting-started.md#quick-start). The generated `Notification` type requires `version` on every node and `direction`, `format`, `indent` and `version` on the root.
   - With another editor, pass that editor's value (for Slate an array of nodes such as `[{ children: [{ text: 'On its way.' }] }]`) and render it with that editor's tools instead of the Lexical `RichText` component that the page under [Showing an inbox](https://github.com/xtr-dev/payload-notifications/blob/main/docs/inbox.md#a-page) uses.
-- **`channel`** is optional. A value that is not a configured channel id is rejected with a `ValidationError`.
-- **Links.** The collection has no link or URL field. Add one through [`collectionOverrides`](https://github.com/xtr-dev/payload-notifications/blob/main/docs/customizing-collections.md#customizing-collections).
+- `channel` is optional. A value that is not a configured channel id is rejected with a `ValidationError`.
+- The collection has no link or URL field. Add one through [`collectionOverrides`](https://github.com/xtr-dev/payload-notifications/blob/main/docs/customizing-collections.md#customizing-collections).
 
 ## From a collection hook
 

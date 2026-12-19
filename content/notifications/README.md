@@ -3,36 +3,19 @@
 <p align="center">
   <img src="https://raw.githubusercontent.com/xtr-dev/payload-notifications/main/.github/assets/logo.svg" width="96" height="96" alt="">
 </p>
-<p align="center">
-  <a href="https://www.npmjs.com/package/@xtr-dev/payload-notifications"><img src="https://img.shields.io/npm/v/@xtr-dev/payload-notifications" alt="npm version"></a>
-  <a href="https://github.com/xtr-dev/payload-notifications/actions/workflows/ci.yml"><img src="https://github.com/xtr-dev/payload-notifications/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
-  <a href="https://payloadcms.com"><img src="https://img.shields.io/npm/dependency-version/@xtr-dev/payload-notifications/peer/payload" alt="Payload peer dependency range"></a>
-  <a href="https://github.com/xtr-dev/payload-notifications/blob/main/LICENSE"><img src="https://img.shields.io/npm/l/@xtr-dev/payload-notifications" alt="License"></a>
-  <a href="https://plugins.xtr.dev/notifications/"><img src="https://img.shields.io/badge/docs-plugins.xtr.dev-informational" alt="Documentation"></a>
-</p>
 
 A [Payload](https://payloadcms.com) 3 plugin with the data model and API for an in-app notification inbox. Your server code creates notifications for one user or for everyone, and each signed-in user reads their own through Payload's REST, GraphQL or Local API.
 
 <p align="center"><img src="https://raw.githubusercontent.com/xtr-dev/payload-notifications/main/.github/assets/screenshots/admin-notifications-list.png" width="820" alt="The Notifications collection in the Payload admin panel, listing one broadcast to everyone and three notifications for a single recipient, with audience, recipient and read state columns."></p>
-
-Recipients are always documents of the auth collection with the slug `users`. The slug is not configurable, so users of any other auth collection (say `customers`) cannot receive notifications.
 
 The plugin adds:
 
 - A `notifications` collection. A notification is either personal (it has a `recipient`) or a **broadcast** (no recipient, visible to every user). The `audience` field says which: `'user'` or `'broadcast'`. The access rules show each user their own personal notifications and the broadcasts.
 - Read state per user. `isRead` on a broadcast is the requesting user's own state, not one flag shared by everyone. `POST` and `DELETE /api/notifications/:id/read` [mark a notification read or unread](https://github.com/xtr-dev/payload-notifications/blob/main/docs/inbox.md#marking-read-and-unread).
 - Optional web push delivery to browsers, described in [WEBPUSH.md](https://github.com/xtr-dev/payload-notifications/blob/main/WEBPUSH.md).
-- **Channels**: categories such as "orders" or "marketing" that each user can opt out of. An opt-out stops web push for that channel and gives you a query clause ([`subscribedChannelsWhere`](https://github.com/xtr-dev/payload-notifications/blob/main/docs/channels.md#server-helpers)) that leaves the channel out. It hides nothing from the inbox unless you apply that clause.
+- Channels: categories such as "orders" or "marketing" that each user can opt out of. An opt-out stops web push for that channel and gives you a query clause ([`subscribedChannelsWhere`](https://github.com/xtr-dev/payload-notifications/blob/main/docs/channels.md#server-helpers)) that leaves the channel out. It hides nothing from the inbox unless you apply that clause.
 
-It does not include an inbox UI, an unread-count endpoint, realtime delivery or email. You render the inbox yourself and poll for new notifications. [Showing an inbox](https://github.com/xtr-dev/payload-notifications/blob/main/docs/inbox.md) has a page and the queries.
-
-## Install
-
-```bash
-pnpm add @xtr-dev/payload-notifications
-```
-
-## Usage
+## Example
 
 ```typescript
 // payload.config.ts
@@ -66,6 +49,23 @@ The `where` is there for admins. An admin (by default a `users` document with `r
 
 The plugin adds four collections (`notifications`, `notification-reads`, `channel-subscriptions` and `push-subscriptions`) and the read and subscription endpoints. Run a migration on Postgres or SQLite and regenerate your types afterwards. The [quick start](https://github.com/xtr-dev/payload-notifications/blob/main/docs/getting-started.md) goes through it step by step: making someone an admin, the migration, a script that creates and reads a notification, and the same inbox over REST.
 
+## Install
+
+```bash
+pnpm add @xtr-dev/payload-notifications
+```
+
+| | |
+|---|---|
+| Payload | `^3.37.0` (peer dependency). The test suite runs on 3.94.2. No older version in the range has been tried |
+| React | `^18.2.0 \|\| ^19.0.0` (peer dependency). Only the web push React hook uses it |
+| Node.js | `^22.23.5 \|\| ^24.22.3 \|\| >=26.13.1`. The package is ESM only |
+| Database | MongoDB, Postgres and SQLite adapters. CI runs the tests on SQLite, and the upgrade from the last published version on all three. The access rules, the quick start and the [unread query](https://github.com/xtr-dev/payload-notifications/blob/main/docs/inbox.md#unread-notifications-and-the-unread-count) were also run on Postgres 16 and MongoDB 7 |
+| `users` collection | Your own auth collection with that slug, or the one Payload adds when you define no auth collection at all |
+| Admins | The plugin lets admins read and manage every user's notification data, so it must know who they are: a `role` field on `users` with the value `'admin'`, or your own rule in the [`isAdmin` option](https://github.com/xtr-dev/payload-notifications/blob/main/docs/access.md#using-a-different-admin-rule) |
+
+The plugin adds no admin panel components, so `payload generate:importmap` is not needed. It needs no environment variables unless you enable web push.
+
 ## Live demo
 
 [Kiln](https://kiln.xtr.dev/) is a demo site for a made-up ceramics studio, built on Payload with this plugin and five other xtr-dev plugins. A signed-in member has a notification inbox in My studio and a bell with the unread count in the site header, and can switch off two of the four channels (Class reminders and Studio news) in their settings.
@@ -91,18 +91,13 @@ The full manual is at <https://plugins.xtr.dev/notifications/>. The pages are al
 
 All xtr-dev plugins are listed on [plugins.xtr.dev](https://plugins.xtr.dev/).
 
-## Requirements
+## Limits
 
-| | |
-|---|---|
-| Payload | `^3.37.0` (peer dependency). The test suite runs on 3.94.2. No older version in the range has been tried |
-| React | `^18.2.0 \|\| ^19.0.0` (peer dependency). Only the web push React hook uses it |
-| Node.js | `^22.23.5 \|\| ^24.22.3 \|\| >=26.13.1`. The package is ESM only |
-| Database | MongoDB, Postgres and SQLite adapters. CI runs the tests on SQLite, and the upgrade from the last published version on all three. The access rules, the quick start and the [unread query](https://github.com/xtr-dev/payload-notifications/blob/main/docs/inbox.md#unread-notifications-and-the-unread-count) were also run on Postgres 16 and MongoDB 7 |
-| `users` collection | Your own auth collection with that slug, or the one Payload adds when you define no auth collection at all |
-| Admins | The plugin lets admins read and manage every user's notification data, so it must know who they are: a `role` field on `users` with the value `'admin'`, or your own rule in the [`isAdmin` option](https://github.com/xtr-dev/payload-notifications/blob/main/docs/access.md#using-a-different-admin-rule) |
+The plugin does not include an inbox UI, an unread-count endpoint, realtime delivery or email. You render the inbox yourself and poll for new notifications. [Showing an inbox](https://github.com/xtr-dev/payload-notifications/blob/main/docs/inbox.md) has a page and the queries.
 
-The plugin adds no admin panel components, so `payload generate:importmap` is not needed. It needs no environment variables unless you enable web push.
+Recipients are always documents of the auth collection with the slug `users`. The slug is not configurable, so users of any other auth collection (say `customers`) cannot receive notifications.
+
+There is no tenant scoping: a broadcast reaches every user of `users`. Notifications are kept until you delete them, and `title` and `message` are not localized. [Limits and caveats](https://github.com/xtr-dev/payload-notifications/blob/main/docs/reference.md#limits-and-caveats) in the reference has the full list.
 
 ## Upgrading
 

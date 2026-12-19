@@ -56,12 +56,11 @@ The main entry also exports these types: `NotificationsPluginOptions`, `Notifica
 
 The `/client`, `/rsc` and `/sw.js` entry points are for web push and are listed in [WEBPUSH.md](https://github.com/xtr-dev/payload-notifications/blob/main/WEBPUSH.md#exports).
 
-
 ## Limits and caveats
 
-- **No tenant scoping.** A broadcast is visible to every user of `users`.
-- **No retention.** See [Deleting old notifications](#deleting-old-notifications).
-- **A direct database delete of a user skips the clean-up.** See [Deleting users and notifications](#deleting-users-and-notifications).
-- **`title` and `message` are not localized fields**, and channel names are plain strings.
-- **Channels are stored values.** On Postgres each channel select is an enum, so adding or removing a channel needs a migration. Removing a channel does not delete the notifications and subscriptions that use it.
-- **Filtering on `isRead` in a query** uses the stored flag, see [Unread notifications](https://github.com/xtr-dev/payload-notifications/blob/main/docs/inbox.md#unread-notifications-and-the-unread-count).
+- There is no tenant scoping. A broadcast is visible to every user of `users`.
+- There is no retention period. Notifications stay until you delete them, as in [Deleting old notifications](#deleting-old-notifications).
+- A direct database delete of a user skips the clean-up. See [Deleting users and notifications](#deleting-users-and-notifications).
+- `title` and `message` are not localized fields, and channel names are plain strings.
+- Channels are stored values. On Postgres each channel select is an enum, so adding or removing a channel needs a migration. Removing a channel does not delete the notifications and subscriptions that use it.
+- Filtering on `isRead` in a query uses the stored flag, see [Unread notifications](https://github.com/xtr-dev/payload-notifications/blob/main/docs/inbox.md#unread-notifications-and-the-unread-count).

@@ -49,8 +49,8 @@
 
 3. Make someone an admin.
 
-   - **New project:** register the first user with `POST /api/users/first-register` and a body of `{ "email": "...", "password": "...", "role": "admin" }`. Payload creates the first user without applying access control, which is why `role` is accepted although nobody is signed in. The endpoint answers 403 once a user exists.
-   - **Existing project:** the `adminOnly` field access stops everyone from setting `role` through the API until there is an admin. The Local API skips access control, so save this as `scripts/make-admin.ts` and run it once with `pnpm payload run scripts/make-admin.ts`. Change the config import if your project has no `@payload-config` alias.
+   - In a new project, register the first user with `POST /api/users/first-register` and a body of `{ "email": "...", "password": "...", "role": "admin" }`. Payload creates the first user without applying access control, which is why `role` is accepted although nobody is signed in. The endpoint answers 403 once a user exists.
+   - In an existing project, the `adminOnly` field access stops everyone from setting `role` through the API until there is an admin. The Local API skips access control, so save this as `scripts/make-admin.ts` and run it once with `pnpm payload run scripts/make-admin.ts`. Change the config import if your project has no `@payload-config` alias.
 
      ```typescript
      import config from '@payload-config'

@@ -12,7 +12,7 @@ The entry adds:
 
 ## Requirements
 
-- `@xtr-dev/payload-billing` 0.16, 0.17 or 0.18. It is an optional peer dependency: install it yourself.
+- `@xtr-dev/payload-billing` 0.16, 0.17, 0.18, 0.19 or 0.20. It is an optional peer dependency: install it yourself.
 - `payloadEcommerce()` and `billingPlugin()` in the same Payload config.
 - On Postgres, Payload 3.47 or later for refunds. With an older Payload, billing 0.16's `refundPayment` fails with `null value in column "provider" of relation "payments"`. The endpoint then answers `400`, and the refund of a late payment is logged as an error. Payments and the order sync work on every Payload version the shop supports.
 
@@ -43,19 +43,21 @@ The entry adds:
 
 3. Run `payload generate:importmap`. The admin panel finds the refund button through the import map, at `@xtr-dev/payload-ecommerce/billing/client#RefundOrderButton`.
 
-4. On Postgres and SQLite, create and run a migration (`payload migrate:create`, `payload migrate`). The payments table gets an `order_id` column. With billing 0.18 the same migration also creates billing's `billing_upgrade_steps` table. When you move an existing site from billing 0.16 or 0.17 to 0.18, follow billing's [upgrade guide](https://github.com/xtr-dev/payload-billing/blob/main/UPGRADING.md); the entry needs nothing more.
+4. On Postgres and SQLite, create and run a migration (`payload migrate:create`, `payload migrate`). The payments table gets an `order_id` column. With billing 0.18 and later the same migration also creates billing's `billing_upgrade_steps` table. When you move an existing site from billing 0.16 or 0.17 to 0.18 or later, follow billing's [upgrade guide](https://github.com/xtr-dev/payload-billing/blob/main/UPGRADING.md); the entry needs nothing more.
+
+   Billing 0.20 adds three columns to the payments table, for saved payment methods: `recurring_mode`, `recurring_customer_id` and `recurring_mandate_id`. On Postgres and SQLite, a site that moves to 0.20 from an earlier billing version needs a migration for them. Follow the section of billing's [upgrade guide](https://github.com/xtr-dev/payload-billing/blob/main/UPGRADING.md) for the version after 0.19.0. The entry does not use the columns and needs nothing more.
 
 5. Run `payload generate:types`. Your `Payment` type then has `order`.
 
 6. Restrict billing's payments, invoices and refunds, see the next section.
 
-7. If you copied a payment sync from the demo in this repository or from Kiln into your config, remove it. Otherwise the order is updated twice. Payments find their order through the `order` field now, not through `metadata.orderId`.
+7. If you copied a payment sync from the demo in this repository or from Kiln into your config, remove it. Otherwise the order is updated twice. Payments find their order through the `order` field, not through `metadata.orderId`.
 
 ## Keep customers away from payments, invoices and refunds
 
 Who may write billing's payments, invoices and refunds through the API (REST, GraphQL and the admin panel) depends on the billing version:
 
-- Billing 0.17 and 0.18 refuse every create, update and delete until you set `access`. In the admin panel the three collections are read-only, also for your admins.
+- Billing 0.17 and later refuse every create, update and delete until you set `access`. In the admin panel the three collections are read-only, also for your admins.
 - Billing 0.16 lets every user of your admin users collection create, update and delete them.
 
 In every version, every user of your admin users collection may read all three collections by default.
@@ -80,9 +82,9 @@ billingPlugin({
 
 Give `role` field access of its own, so that a user cannot change their own role.
 
-You may leave out an operation that nobody needs, such as `delete` on payments and refunds. Billing 0.17 and 0.18 then refuse it. Billing 0.16 then lets every user of your admin users collection do it.
+You may leave out an operation that nobody needs, such as `delete` on payments and refunds. Billing 0.17 and later then refuse it. Billing 0.16 then lets every user of your admin users collection do it.
 
-If only your server code and the provider webhooks write billing documents, billing 0.17 and 0.18 need no write rules at all. Still set `read` when customers sign in through your admin users collection.
+If only your server code and the provider webhooks write billing documents, billing 0.17 and later need no write rules at all. Still set `read` when customers sign in through your admin users collection.
 
 To let customers see their own payments, give `read` a rule that returns a query instead, for example on the customer relation you set in `customerRelationSlug`.
 
@@ -105,7 +107,7 @@ Because these are access rules, they hold for every way Payload offers to write.
 | Delete an order-linked payment | `DELETE /api/payments/:id`: `403` | `deletePayment`: error | through REST |
 | Delete order-linked payments by query | `DELETE /api/payments?where=…`: left out | none | through REST |
 | Create a refund of an order-linked payment | `POST /api/refunds`: `403` | `createRefund`: error | through REST |
-| Duplicate, update or delete such a refund | `POST …/duplicate`, `PATCH`, `DELETE` by id: `403`; by query: left out. Billing 0.17 and 0.18 refuse the copy of a `succeeded` refund with `400` first | `duplicateRefund`, `updateRefund`, `deleteRefund`: error | through REST |
+| Duplicate, update or delete such a refund | `POST …/duplicate`, `PATCH`, `DELETE` by id: `403`; by query: left out. Billing 0.17 and later refuse the copy of a `succeeded` refund with `400` first | `duplicateRefund`, `updateRefund`, `deleteRefund`: error | through REST |
 
 Billing's collections have no drafts, versions or trash, so there are no other write operations. Two hooks stay in place behind the access rules: a payment status change and a refund write by such a user, on anything linked to an order, are refused with a message that says why, and a payment change made by such a user never changes an order.
 
@@ -174,7 +176,9 @@ await payload.update({ collection: 'payments', id, data: { status: 'failed' }, c
 
 An order can be cancelled while its customer is still paying. For example, a job of yours cancels orders that stayed unpaid for an hour. The order's stock is then for sale again, so the order cannot be delivered. When its payment succeeds after that, the entry refunds the payment in full.
 
-The payment and the cancel can also happen at the same moment. The entry marks an order paid only if the order is still `pending` at that moment, checked and written as one database statement. Otherwise the payment is refunded. An order that becomes `cancelled` while it has a `succeeded` payment, and while its stored `paymentStatus` is not `paid`, was cancelled without knowing about that payment; that payment is refunded as well. A cancel of an order that shows as paid refunds nothing: refund it with the endpoint.
+The payment and the cancel can also happen at the same moment. The entry marks an order paid only if the order is still `pending` at that moment, checked and written as one database statement. Otherwise the payment is refunded.
+
+An order that becomes `cancelled` while it has a `succeeded` payment, and while its stored `paymentStatus` is not `paid`, was cancelled without knowing about that payment, so that payment is refunded as well. A cancel of an order that shows as paid refunds nothing: refund it with the endpoint.
 
 The refund starts after the payment's new status is committed, never inside the request's transaction. `refundPayment` of billing needs this: it stores its refund before it asks the provider for the money. On a database without transactions the status is stored already, and the refund starts at once.
 
