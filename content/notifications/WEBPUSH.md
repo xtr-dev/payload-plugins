@@ -76,21 +76,45 @@ With `autoPush`, the plugin pushes each newly created notification:
 
 The plugin logs failures through `payload.logger`, and a failure never fails the create. The log lines carry ids and status codes, not the title or body. When the push service answers 404 or 410 for a subscription, the plugin sets that subscription to `isActive: false`.
 
-Example: push personal notifications to their recipient and broadcasts to every subscriber, filtered by channel.
+Example: push personal notifications to their recipient and broadcasts to every subscriber. A subscription receives the notification when its device lists the channel (or lists none) and its user has not opted out of the channel.
 
 ```typescript
 import type { Where } from 'payload'
 
+import { isSubscribedToChannel } from '@xtr-dev/payload-notifications'
+
 findSubscriptions: async (notification, payload) => {
   const where: Where = { isActive: { equals: true } }
   if (notification.audience === 'user') where.user = { equals: notification.recipient }
-  const { docs } = await payload.find({ collection: 'push-subscriptions', where, pagination: false })
-  // A subscription without channels receives every channel. Filtering here
-  // and not in `where` gives the same result on every database.
+
+  // Reads the subscriptions 100 at a time, not all of them in one query.
+  const found = []
+  for (let page = 1; ; page++) {
+    const result = await payload.find({ collection: 'push-subscriptions', depth: 0, limit: 100, page, sort: 'id', where })
+    found.push(...result.docs)
+    if (!result.hasNextPage) break
+  }
+
   const { channel } = notification
-  return channel ? docs.filter((sub) => !sub.channels?.length || sub.channels.includes(channel)) : docs
+  if (!channel) return found
+
+  // Asks once per user whether they opted out of the channel.
+  const userWantsChannel = new Map<number | string, boolean>()
+  const subscriptions = []
+  for (const sub of found) {
+    // A subscription without channels receives every channel. Filtering here
+    // and not in `where` gives the same result on every database.
+    if (sub.channels?.length && !sub.channels.includes(channel)) continue
+    if (!userWantsChannel.has(sub.user)) {
+      userWantsChannel.set(sub.user, await isSubscribedToChannel({ channel, payload, user: sub.user }))
+    }
+    if (userWantsChannel.get(sub.user)) subscriptions.push(sub)
+  }
+  return subscriptions
 },
 ```
+
+The create of the notification waits until the plugin has sent a push to every subscription that `findSubscriptions` returns, and it sends them all at once. For a broadcast to thousands of browsers, return `[]` for broadcasts here and send them from a job in Payload's job queue instead, in batches you choose.
 
 For custom recipient fields (for example a `recipientEmail` added through `collectionOverrides.notifications`), look up the matching users and return their subscriptions. A notification created without a `recipient` is a broadcast that every signed-in user can read, so set `audience: 'user'` on such notifications to keep them admin-only in the API.
 

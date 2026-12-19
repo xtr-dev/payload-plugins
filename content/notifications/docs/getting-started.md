@@ -8,22 +8,28 @@
 
 2. Add the plugin to your Payload config and decide who is an admin. An admin can read, create, update and delete all notification data of every user, through the API and the admin panel.
 
-   By default an admin is a `users` document whose `role` is exactly `'admin'`. The plugin does not add the `role` field, so the config below adds it, and it lets only admins set it. If your project already has roles of its own, leave the field out and set the [`isAdmin` option](https://github.com/xtr-dev/payload-notifications/blob/main/docs/access.md#using-a-different-admin-rule) instead.
+   By default an admin is a `users` document whose `role` is exactly `'admin'`. The plugin does not add the `role` field, so the config below adds it, and it lets only admins set it. It also gives `users` access rules of its own: without them, Payload lets every signed-in user read, update and delete every user. If your project already has roles of its own, leave the field out and set the [`isAdmin` option](https://github.com/xtr-dev/payload-notifications/blob/main/docs/access.md#using-a-different-admin-rule) instead.
 
    ```typescript
-   import type { FieldAccess } from 'payload'
+   import type { Access, FieldAccess } from 'payload'
 
    import { notificationsPlugin } from '@xtr-dev/payload-notifications'
    import { buildConfig } from 'payload'
 
-   // Field access for `role`. `req.user?.role` gives no type error before `generate:types` has run (step 4).
-   const adminOnly: FieldAccess = ({ req }) => req.user?.role === 'admin'
+   // `req.user?.role` gives no type error before `generate:types` has run (step 4).
+   const adminOnly: Access = ({ req }) => req.user?.role === 'admin'
+   // Field access for `role`.
+   const adminOnlyField: FieldAccess = ({ req }) => req.user?.role === 'admin'
+   // An admin reaches every user. Any other signed-in user reaches only their own document.
+   const selfOrAdmin: Access = ({ req }) =>
+     req.user?.role === 'admin' || (req.user ? { id: { equals: req.user.id } } : false)
 
    export default buildConfig({
      collections: [
        {
          slug: 'users',
          auth: true,
+         access: { create: adminOnly, read: selfOrAdmin, update: selfOrAdmin, delete: selfOrAdmin },
          fields: [
            {
              name: 'role',
@@ -31,7 +37,7 @@
              options: ['admin', 'member'],
              defaultValue: 'member',
              required: true,
-             access: { create: adminOnly, update: adminOnly },
+             access: { create: adminOnlyField, update: adminOnlyField },
            },
          ],
        },
@@ -47,10 +53,20 @@
    })
    ```
 
+   With these rules, the `users` collection allows this through the REST API, GraphQL and the admin panel:
+
+   | | Admin | Member | Visitor (not signed in) |
+   |---|---|---|---|
+   | Create a user | Yes | No | No |
+   | Read, update or delete a user | Every user | Only themselves | No |
+   | Set `role` | Yes | No | No |
+
+   If people sign up themselves, set `create: () => true` instead. The field access still keeps them from choosing their own `role`.
+
 3. Make someone an admin.
 
    - In a new project, register the first user with `POST /api/users/first-register` and a body of `{ "email": "...", "password": "...", "role": "admin" }`. Payload creates the first user without applying access control, which is why `role` is accepted although nobody is signed in. The endpoint answers 403 once a user exists.
-   - In an existing project, the `adminOnly` field access stops everyone from setting `role` through the API until there is an admin. The Local API skips access control, so save this as `scripts/make-admin.ts` and run it once with `pnpm payload run scripts/make-admin.ts`. Change the config import if your project has no `@payload-config` alias.
+   - In an existing project, the `adminOnlyField` access stops everyone from setting `role` through the API until there is an admin. The Local API skips access control, so save this as `scripts/make-admin.ts` and run it once with `pnpm payload run scripts/make-admin.ts`. Change the config import if your project has no `@payload-config` alias.
 
      ```typescript
      import config from '@payload-config'
