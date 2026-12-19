@@ -232,6 +232,89 @@ return Response.json({ clientSecret, returnUrl: payment.redirectUrl })
 - Stripe returns the secret for a PaymentIntent in any status. For one that is `succeeded` or
   `canceled` it can still read the PaymentIntent, and no longer confirm it.
 
+## Saved payment methods
+
+A payment can save the customer's payment method for later charges, and a later payment can
+charge it without the customer. This is what a renewal of a subscription needs, for example
+from [`@xtr-dev/payload-subscriptions`](https://github.com/xtr-dev/payload-subscriptions).
+The plugin itself charges nothing on its own: your code creates every payment.
+
+Set `recurring` on the payment:
+
+```typescript
+// The customer pays and agrees to later charges
+const first = await payload.create({
+  collection: 'payments',
+  data: { provider: 'test', status: 'pending', amount: 1500, currency: 'EUR', recurring: { mode: 'first' } },
+})
+// When it succeeds, the provider stores first.recurring.customerId and first.recurring.mandateId
+
+// Later, without the customer
+const renewal = await payload.create({
+  collection: 'payments',
+  data: {
+    provider: 'test',
+    status: 'pending',
+    amount: 1500,
+    currency: 'EUR',
+    recurring: { mode: 'renewal', customerId: first.recurring.customerId, mandateId: first.recurring.mandateId },
+  },
+})
+```
+
+- `recurring` is set by your own code only. A caller of the API (REST, GraphQL, the admin panel,
+  the Local API with `overrideAccess: false`) that sends a `recurring` other than the stored one
+  is refused with a 400 on `recurring`, also when it may create payments. Otherwise anyone who
+  may create payments could charge someone else's saved payment method by naming it.
+- A provider without `supportsRecurring` refuses a payment with `recurring.mode`, with a 400 on
+  `recurring.mode`.
+- The test provider, Mollie and Stripe support it.
+
+### With Mollie
+
+- A first payment goes through Mollie's checkout page with `sequenceType: 'first'`. It needs a
+  Mollie customer: the provider creates one when you pass no `customerId`, and stores its id
+  on the payment at once.
+- When the first payment is paid, the provider stores Mollie's mandate in
+  `recurring.mandateId`. This happens in the webhook, before the payment's status changes.
+- A renewal is a Mollie payment with `sequenceType: 'recurring'`, the customer and the
+  mandate. It has no checkout page. Without `customerId` and `mandateId` it is refused with a
+  400 on `recurring.mandateId`.
+- A renewal by direct debit can stay `pending` for days. Its outcome comes through the
+  webhook, like any Mollie payment.
+- Your Mollie account needs a payment method that can be used for later charges, such as
+  cards or SEPA Direct Debit. Mollie's documentation on recurring payments lists them.
+
+### With Stripe
+
+- A first payment is a PaymentIntent with `setup_future_usage: 'off_session'` and a Stripe
+  customer. The provider creates the customer when you pass no `customerId`, and stores its id
+  on the payment at once. Your page confirms it with Stripe.js, as any Stripe payment.
+- When the first payment succeeds, the provider stores its payment method (`pm_…`) in
+  `recurring.mandateId`. This happens in the webhook, or in `syncPaymentFromProvider`, before
+  the payment's status changes.
+- A renewal is a PaymentIntent for the customer and the payment method, with
+  `off_session: true` and `confirm: true`. Without `customerId` and `mandateId` it is refused
+  with a 400 on `recurring.mandateId`.
+- A renewal that Stripe declines is `failed` at once. When the bank wants the customer to
+  confirm it (`authentication_required`), it is `pending`: bring the customer to your payment
+  page, where Stripe.js confirms it with the client secret from `getStripeClientSecret`.
+
+### With the test provider
+
+- A first payment goes through the checkout page as usual. When it succeeds, the provider
+  stores a customer (`test_cst_…`, or the `customerId` you passed) and a mandate (`test_mdt_…`).
+- A renewal needs a mandate that starts with `test_mdt_`, and is refused with a 400 on
+  `recurring.mandateId` otherwise. It is `succeeded` at once, without a checkout page.
+- `metadata.testRenewalOutcome: 'failed'` makes a renewal `failed` at once.
+  `'pending'` keeps it pending with a checkout page, as when the bank asks the customer to
+  confirm.
+
+`settleTestPayment(payload, { paymentId, outcome })` settles a pending test payment without its
+checkout page, for your own tests: `outcome` is `'paid'`, `'failed'` or `'canceled'`. It does
+what the checkout page does: a first payment saves its mandate, and the payment marks its
+invoice paid.
+
 ## Server URL
 
 When Mollie has no `webhookUrl` or the test provider has no `baseUrl`, the plugin builds the URL
@@ -281,6 +364,7 @@ with the two notes listed below the table. A provider is an object of type `Paym
 | `refundPayment` | `(payload, request: ProviderRefundRequest) => Promise<ProviderRefund>` | Optional. Without it, refunds of this provider's payments can only be recorded. A second call with the same `request.idempotencyKey` must return the same refund |
 | `fetchRefunds` | `(payload, payment) => Promise<ProviderRefund[]>` | Optional. Lists the provider's refunds of a payment, for `syncPaymentRefunds` and `syncOpenRefunds` |
 | `syncPayment` | `(payload, pluginConfig, payment) => Promise<boolean>` | Optional. Used by `syncPaymentFromProvider` and `expirePendingPayments`. Returns whether the payment document was updated. Return `true` also when the status you stored equals the one the payment had: `expirePendingPayments` cancels a payment only after a `true` |
+| `supportsRecurring` | `boolean` | Optional. Whether the provider handles [saved payment methods](#saved-payment-methods). Without it a payment with `recurring.mode` is refused |
 | `isAwaitingCapture` | `(payment) => boolean` | Optional. Whether the payment is authorised at the provider and waits for you to capture it. Called by `expirePendingPayments` with the payment as stored after `syncPayment`. A payment it answers `true` for is listed in `skipped` and stays `pending`. Without it, every payment that is still `pending` after the sync is canceled |
 
 - The plugin adds your `key` to the options of the `provider` field. On Postgres the options are
