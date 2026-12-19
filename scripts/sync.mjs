@@ -3,12 +3,15 @@
 // Docs are taken from the release tag, so the manual describes the version on npm. Documentation-only
 // commits never cause a release, though, so when every file changed on the default branch since the
 // tag is documentation or repo housekeeping (see isNonCode), the docs come from that branch's head.
+// It also copies the single pages listed in guides.json, such as the Kiln walk-through, from repos
+// that are not plugins; see syncGuide.
 // Set GITHUB_TOKEN to raise the API rate limit (the GitHub Actions token is enough).
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 const root = new URL('..', import.meta.url).pathname
 const plugins = JSON.parse(await readFile(join(root, 'plugins.json'), 'utf8'))
+const guides = JSON.parse(await readFile(join(root, 'guides.json'), 'utf8'))
 const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'payload-plugins-docs-sync' }
 if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`
 
@@ -55,8 +58,42 @@ async function docsRef(repo, tag) {
   return cmp.commits.at(-1).sha
 }
 
+/**
+ * The highest vX.Y.Z tag among `names`, or null when there is none. Repos without GitHub releases,
+ * such as payload-showcase, are versioned by tags only, and the tags API does not sort by version.
+ */
+export function latestVersionTag(names) {
+  const versions = names
+    .map((name) => ({ name, parts: /^v(\d+)\.(\d+)\.(\d+)$/.exec(name)?.slice(1).map(Number) }))
+    .filter((t) => t.parts)
+  versions.sort((a, b) => a.parts[0] - b.parts[0] || a.parts[1] - b.parts[1] || a.parts[2] - b.parts[2])
+  return versions.at(-1)?.name ?? null
+}
+
+/**
+ * Copies one guide page (an entry of guides.json) to content/guides/<slug>.md, with its source in
+ * <slug>.json. The page comes from the repo's latest vX.Y.Z tag, or from the default branch under the
+ * same documentation-only rule as the plugins. When the page is not at that commit, for example
+ * before the first tag that has it, the guide is skipped and whatever an earlier sync wrote stays.
+ */
+async function syncGuide(g) {
+  const tags = (await api(`repos/${g.repo}/tags?per_page=100`)) ?? []
+  const tag = latestVersionTag(tags.map((t) => t.name))
+  if (!tag) return console.log(`${g.repo}: no vX.Y.Z tag, guide ${g.slug} skipped`)
+  const ref = await docsRef(g.repo, tag)
+  const md = await raw(g.repo, ref, g.path, { optional: true })
+  if (md === null) return console.log(`${g.repo}@${ref.slice(0, 7)}: no ${g.path} yet, guide ${g.slug} left as it was`)
+  const out = join(root, 'content', 'guides')
+  await mkdir(out, { recursive: true })
+  await writeFile(join(out, `${g.slug}.md`), md)
+  await writeFile(join(out, `${g.slug}.json`), JSON.stringify({ repo: g.repo, path: g.path, tag, ref }, null, 2) + '\n')
+  console.log(`${g.repo}@${tag}${ref === tag ? '' : ` + docs at ${ref.slice(0, 7)}`}: guide ${g.slug}`)
+}
+
 // Importing this file (as the test does) must not run the sync.
-if (import.meta.url === `file://${process.argv[1]}`) for (const p of plugins) {
+const isMain = import.meta.url === `file://${process.argv[1]}`
+if (isMain) for (const g of guides) await syncGuide(g)
+if (isMain) for (const p of plugins) {
   const release = await api(`repos/${p.repo}/releases/latest`)
   if (!release) throw new Error(`${p.repo} has no GitHub release; publish one before adding it to plugins.json`)
   const tag = release.tag_name
