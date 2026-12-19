@@ -12,6 +12,7 @@
     "docs/providers.md",
     "docs/reference.md",
     "docs/renewals.md",
-    "docs/subscriptions.md"
+    "docs/subscriptions.md",
+    "UPGRADING.md"
   ]
 }

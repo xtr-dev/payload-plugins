@@ -14,6 +14,7 @@
     "docs/schedule-email-task.md",
     "docs/sending.md",
     "docs/templates.md",
-    "docs/troubleshooting.md"
+    "docs/troubleshooting.md",
+    "UPGRADING.md"
   ]
 }

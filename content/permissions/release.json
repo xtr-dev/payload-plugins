@@ -9,6 +9,7 @@
     "docs/guards.md",
     "docs/recipes.md",
     "docs/reference.md",
-    "docs/scopes.md"
+    "docs/scopes.md",
+    "UPGRADING.md"
   ]
 }
