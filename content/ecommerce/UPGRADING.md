@@ -4,6 +4,133 @@ Notes for upgrading `@xtr-dev/payload-ecommerce`, newest first. They cover what 
 
 After every upgrade on Postgres or SQLite, create and run a migration (`payload migrate:create`, `payload migrate`) if you manage the schema with migrations, and run `payload generate:types`.
 
+## 0.15.0
+
+- **Postgres: the enum of the coupon `status` field has a new name.** It was `enum_coupons_status`. It is now `enum_coupons_coupon_status`. With versions on coupons, the enum of the versions table changes from `enum__coupons_v_version_status` to `enum__coupons_v_version_coupon_status`. A renamed coupons collection uses its own table name in place of `coupons`.
+
+  The old name is the one Payload gives the enum of the `_status` column when drafts are on. With drafts on coupons, both fields shared one enum on Postgres, and coupon saves failed. Coupons with drafts now work on Postgres. This is the same change that 0.14.0 made for products.
+  - Who has to act: hosts on Postgres. SQLite and MongoDB need nothing.
+  - What to do: rename the enum in a migration. Run `payload migrate:create` in a terminal. Drizzle asks whether `enum_coupons_coupon_status` is created or renamed. Choose the rename from `enum_coupons_status`, and the same for the versions enum. For the `down` function of the migration, Drizzle then asks the reverse question, whether `enum_coupons_status` is created or renamed from `enum_coupons_coupon_status`: choose the rename there too. Then run `payload migrate`.
+
+    Do not choose "create enum". That drops the old enum, and the column with it.
+  - The prompt needs a terminal. A migration that is written without one, for example in CI, stops at the question. Create the migration on a developer machine and commit it.
+  - With `push` (the default in development), Payload asks the same question at startup.
+  - On a database without migrations and without `push`, rename the types yourself:
+
+    ```sql
+    ALTER TYPE "public"."enum_coupons_status" RENAME TO "enum_coupons_coupon_status";
+    -- Only with versions on coupons:
+    ALTER TYPE "public"."enum__coupons_v_version_status" RENAME TO "enum__coupons_v_version_coupon_status";
+    ```
+
+- **Money is stored in integer cents.** Every amount is a whole number of cents (minor units): a price of 19.99 is `1999`. This covers product prices, compare-at prices and variant prices, cart subtotals, the minimum purchase, maximum discount and fixed-amount value of coupons, and the subtotal, tax, shipping, discount and total of orders and the price and total of each order line. Percentages, such as the value of a percentage coupon, stay percentages. Before this version a shop could also store major units (19.99), which was the default.
+  - Every money field refuses a value with a fraction on create, and on an update that changes the value. The error names the field and says that amounts are in cents, for example `Price has to be a whole number of cents: amounts are stored in cents, so 19.99 is 1999.` An update that leaves a stored fraction as it was is accepted, so an order in major units can still be marked paid by `./billing` before it is converted. A percentage coupon whose value has a fraction cannot become a fixed-amount coupon without a new value in cents.
+  - Everything the plugin calculates (cart subtotals, line totals, coupon discounts, the result of `calculateTax` and order totals) is rounded to whole cents with `Math.round`.
+  - Who has to act: hosts whose database stores major units. Your `roundMoney` option does not tell: a host that stored cents and rounded with `Math.floor` is on cents too. Look at what is stored for a product whose price you know. A price of 19.99 stored as `1999` is in cents: change nothing in your data, and remove `roundMoney: Math.round`, which is now the default. Stored as `19.99`, or as `18` for a price of 18.00, it is in major units: convert as described below. To look, read a few products:
+
+    ```sql
+    -- Postgres and SQLite (a renamed products collection has its own table)
+    SELECT title, price FROM products ORDER BY updated_at DESC LIMIT 5;
+    ```
+
+    ```javascript
+    // MongoDB shell
+    db.products.find({}, { title: 1, price: 1 }).sort({ updatedAt: -1 }).limit(5)
+    ```
+
+    Or open a product in the admin panel before you upgrade: the price field shows the stored number.
+  - At startup the plugin reads up to 50 products and 50 orders. When one holds an amount with decimals, it logs a warning that points here. It does not stop the start.
+
+- **Convert a shop in major units with `convertMoneyToCents`.** Only a shop whose database stores major units (see above) runs it. The function multiplies every amount listed above by 100 and rounds it half up on its decimal digits, so 1.005 becomes 101. It also converts the versions of a collection with versions, such as products with drafts, so that a publish does not bring back an old price, and every locale of a localized money field. It writes through the database adapter, without hooks or validation, and in one transaction on a database that has transactions. The result counts the documents in `updated` and the versions in `updatedVersions`.
+  1. Back up the database.
+  2. Change the code that writes amounts, so that it writes cents: seed data, imports, the `shipping` and `discount` you pass to `createOrderFromCart`, and your `calculateTax` hook, which receives and returns cents.
+  3. Change the code that shows amounts, so that it divides by 100, for example `new Intl.NumberFormat('en-US', { currency: 'USD', style: 'currency' }).format(order.total / 100)`.
+  4. Remove the `* 100` from the code that creates a payment for an order: `amount: order.total`. See the `./billing` note below.
+  5. Run the conversion once, in a Payload migration (`payload migrate:create money_in_cents`), and deploy it with steps 2 to 4:
+
+     ```typescript
+     import type { MigrateDownArgs, MigrateUpArgs } from '@payloadcms/db-postgres'
+
+     import { convertMoneyToCents } from '@xtr-dev/payload-ecommerce'
+
+     export async function up({ payload, req }: MigrateUpArgs): Promise<void> {
+       const { updated } = await convertMoneyToCents(payload, { force: true, req })
+       payload.logger.info(`Converted ${updated} documents to cents`)
+     }
+
+     export async function down(_args: MigrateDownArgs): Promise<void> {}
+     ```
+
+     Import the types from your adapter (`@payloadcms/db-sqlite`, `@payloadcms/db-mongodb`). Passing `req` runs the conversion in the migration's transaction.
+
+  Running the conversion twice would multiply by 100 twice. Without `force`, the function refuses a database in which every amount is a whole number: it changes nothing, logs a warning and returns `{ converted: false, updated: 0, updatedVersions: 0 }`. That protects a second run from a script, and a host that is on cents already. A shop whose major-unit amounts are all whole numbers (18, never 18.50) looks the same as one in cents, so the migration above passes `force: true`. Add that migration only when you saw major units in your database: on a database in cents, `force: true` turns 1999 into 199900. Payload runs a migration once per database, so `force` is safe there otherwise. Without migrations, call `await convertMoneyToCents(payload)` once from a script, and pass `force: true` only when you saw that every amount is a whole number of major units.
+
+- **An order that stayed pending after a payment succeeded.** A build of this version before the fix refused the order update that `./billing` makes when a payment succeeds, when the order still held amounts with decimals. The payment is `succeeded`, the order is still `pending`. Setting the payment's status again does not help, because billing acts only on a change of status. After you have converted, write what billing would have written, for example in the migration after `convertMoneyToCents` or from a script:
+
+  ```typescript
+  import { getEcommerceSlugs } from '@xtr-dev/payload-ecommerce'
+
+  const { orders } = getEcommerceSlugs(payload)
+  const { docs: payments } = await payload.find({
+    collection: 'payments',
+    depth: 0,
+    pagination: false,
+    req,
+    where: { and: [{ status: { equals: 'succeeded' } }, { order: { exists: true } }] },
+  })
+  for (const payment of payments) {
+    const orderId = typeof payment.order === 'object' ? payment.order.id : payment.order
+    const order = await payload.findByID({ collection: orders, depth: 0, disableErrors: true, id: orderId, req })
+    if (order?.status === 'pending') {
+      await payload.update({
+        collection: orders,
+        data: { paymentId: String(payment.providerId), paymentMethod: payment.provider, paymentStatus: 'paid', status: 'processing' },
+        id: order.id,
+        req,
+      })
+    }
+  }
+  ```
+
+  Use the slug of your payments collection if billing renamed it. A payment that succeeded for an order that was cancelled meanwhile is not handled here: refund it. Run `backfillOrderLedger` (below) after this, so that these orders also get their `amountPaid`.
+
+- **`roundMoney` defaults to `Math.round` and has to return an integer.** The plugin throws when the function returns a fraction, at the first amount it rounds. Remove a `roundMoney` that rounds to decimals. A function that rounds to whole cents in another way, such as half to even, still works. `roundToTwoDecimals` is deprecated: it is no valid `roundMoney` any more and will be removed in a later version.
+
+- **Orders record what was paid: `amountPaid`, `amountRefunded` and `amountDue`.** Three number fields in cents, and the value `partially_paid` in the options of `paymentStatus`. The plugin sets the amounts. Writes through REST, GraphQL and the admin panel leave them out, and `amountDue` (`total − amountPaid + amountRefunded`) is computed on every save. `amountDue` is stored, so you can query it: `where: { amountDue: { greater_than: 0 } }`. See [The payment ledger](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/collections.md#the-payment-ledger).
+  - Who has to act: every host on Postgres or SQLite. Create and run a migration (`payload migrate:create order_ledger`, `payload migrate`). The orders table gets the columns `amount_paid`, `amount_refunded` and `amount_due` (with an index), and on Postgres the enum `enum_orders_payment_status` gets the value `partially_paid`. On MongoDB nothing changes in the schema.
+  - Without the `./billing` entry, the amounts follow `paymentStatus` (`paid` is the total paid, `refunded` the total paid and refunded). If you use `partially_paid`, write `amountPaid` yourself with the Local API. If you mark orders paid with `claimUpdate`, as in the outline of [Connecting payments](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/payments.md#the-payment-ledger), run an update without data after it to fill the ledger.
+
+- **Fill the ledger of existing orders with `backfillOrderLedger`.** Every host with orders from an earlier version runs it once, after the migration above and after `convertMoneyToCents` when you convert too, because it reads the totals in cents. With the `./billing` entry it sums each order's billing payments and refunds. Without it, the amounts follow `paymentStatus`. It writes only orders whose amounts differ, through the database adapter (no hooks, `updatedAt` stays), so a second run writes nothing. Run it in a migration of its own after the schema migration, or after `convertMoneyToCents` in the migration of step 5 above:
+
+  ```typescript
+  import type { MigrateDownArgs, MigrateUpArgs } from '@payloadcms/db-postgres'
+
+  import { backfillOrderLedger } from '@xtr-dev/payload-ecommerce'
+
+  export async function up({ payload, req }: MigrateUpArgs): Promise<void> {
+    const { updated } = await backfillOrderLedger(payload, { req })
+    payload.logger.info(`Filled the payment ledger of ${updated} orders`)
+  }
+
+  export async function down(_args: MigrateDownArgs): Promise<void> {}
+  ```
+
+  Without migrations, call `await backfillOrderLedger(payload)` once from a script. Until it runs, an order's next write through Payload fills its ledger from `paymentStatus` on a host without `./billing`, and with `./billing` the next status change of one of its payments does.
+
+- **`./billing` accepts an order paid in several payments.** A payment for an order may be for any whole number of cents above 0, up to what the order has left to pay: its `total`, less what its payments paid net of refunds. A larger amount is refused with a 400 error that gives the amounts. Payments and orders are both in cents, so create the payment with `amount: order.amountDue` (the `total` for a new order), without `* 100`. A single payment for the whole total works as before. For a correction by hand, write the payment with `context: { ecommerceBillingSkipOrderSync: true }` (the exported `SKIP_ORDER_SYNC`), which also leaves the order alone.
+  - Retries and the new `reservePendingPayments` option (default `false`). By default an open (`pending` or `processing`) payment holds nothing, so a customer who abandoned a payment page can start a new payment for the whole total. Two open payments of one order can then both succeed. The order's `amountDue` goes below 0, the entry does not refund the excess, and you refund it yourself. Find such orders with `where: { amountDue: { less_than: 0 } }`. See [Open payments and retries](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/billing.md#open-payments-and-retries).
+  - With `ecommerceBilling({ reservePendingPayments: true })`, an open payment holds its amount, and the entry locks the order's row while it checks a new payment, so the payments of an order never add up to more than its total. A checkout that starts a second payment for the whole total while the first one is still open is then refused. Pick one of these:
+    - Send the customer to the open payment's `checkoutUrl` again.
+    - Cancel the open payment first, with `context: { [SKIP_ORDER_SYNC]: true }` so that the order stays `pending`, and then create the new payment.
+    - Let billing expire the open payment, with billing's `pendingPaymentExpiry` option in the billing versions that have it. An expired payment is cancelled, which cancels an order that has nothing paid and no other open payment.
+  - A payment above 0 and below what is left makes the order `paymentStatus: partially_paid`, and it stays `pending`. It becomes `processing` and `paid` when its payments reach the total, and your order hooks see that change once per order. Code that reads `paymentStatus` has to expect the new value.
+  - A payment that fails or is cancelled cancels a `pending` order only when nothing is paid and no other payment of the order is open. A second payment that fails for an order with a first open payment no longer cancels it.
+  - A cancel of a `partially_paid` order refunds what was paid, as for a late payment.
+
+- **The refund endpoint of `./billing` takes an amount, and stops at a payment it cannot refund.** `POST /api/orders/:id/refund` refunds everything paid net of refunds without a body, and `amount` cents of it with `{ "amount": 2500 }`, newest payment first. The same is available from code as `refundOrder(payload, { orderId, amount, idempotencyKey })`. The answer's `order` also has `amountPaid`, `amountRefunded` and `amountDue`. When billing refuses a payment's refund (a Stripe payment) or a refund fails, the endpoint stops there and answers `400` with what was refunded, where it used to go on with the order's other payments. See [Refund an order](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/billing.md#refund-an-order).
+
+- `convertMoneyToCents`, `backfillOrderLedger` and the types `ConvertMoneyToCentsOptions`, `ConvertMoneyToCentsResult`, `BackfillOrderLedgerOptions` and `BackfillOrderLedgerResult` are new exports. `./billing` exports `refundOrder` and the types `RefundOrderArgs`, `RefundOrderResult` and `OrderRefund`.
+
 ## 0.14.0
 
 - **Postgres: the enum of the product `status` field has a new name.** It was `enum_products_status`. It is now `enum_products_product_status`. With versions on products, the enum of the versions table changes from `enum__products_v_version_status` to `enum__products_v_version_product_status`. A renamed products collection uses its own table name in place of `products`.
